@@ -94,8 +94,12 @@ const FAQS: { q: string; a: string; aNode?: ReactNode }[] = [
     a: 'There are no artificial limits, only what your browser can hold in memory. When you convert to M4B, your source files are read from your disk as they are needed, so their size hardly matters. What counts is the finished audiobook: putting it together takes two to three times its size in memory. At 64 kbps an hour of audio is about 29 MB, so a 20-hour book (about 580 MB) needs around 1.5 GB, which desktop browsers handle. At 128 kbps the same book needs about twice as much.',
   },
   {
+    q: 'Is there a limit to how long an audiobook can be?',
+    a: 'Yes, about 90 hours. Above that, a browser can\'t put the M4B together, at any bitrate and however much memory your computer has, and the tools warn you before you start. Below that, your computer\'s memory decides: the longer the book, the more memory it takes, in every tool. A typical audiobook of 10 to 20 hours is no problem on a desktop or laptop. A book of 25 hours or more can take a few gigabytes, which a laptop with little free memory may not have. For a book that long, close other tabs and programs first, or restart the browser. A new book from audio files can also be converted in two parts.',
+  },
+  {
     q: 'What if my browser runs out of memory?',
-    a: 'Close other tabs and apps, then convert again. If it still fails, choose 64 kbps (half the memory of 128 kbps, and the usual bitrate for spoken word), use a desktop browser rather than a phone or tablet, or convert the book in two parts. How many files you drop in makes no difference; only the length of the book and the bitrate do.',
+    a: 'Close other tabs and apps, then try again. If converting audio files still fails, choose 64 kbps (half the memory of 128 kbps, and the usual bitrate for spoken word), use a desktop browser rather than a phone or tablet, or convert the book in two parts. How many files you drop in makes no difference; only the length of the book and the bitrate do. Compressing, merging, editing and adding chapters work on the whole book at once, so there the length counts and a lower bitrate hardly helps: close other tabs and programs, or restart the browser, and try again.',
   },
   {
     q: 'Which browsers are supported?',
