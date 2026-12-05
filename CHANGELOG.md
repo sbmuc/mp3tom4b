@@ -6,6 +6,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 
 ---
 
+## [1.24.1] — 2026-12-05
+
+### Changed
+- **The FAQ says how long an audiobook can be.** A new answer explains the limit of about 90 hours, and that from about 25 hours a book can take a few gigabytes of memory. The answer about running out of memory now also covers compressing, merging, editing and adding chapters, where a lower bitrate hardly helps.
+
+---
+
 ## [1.24.0] — 2026-12-05
 
 ### Added
