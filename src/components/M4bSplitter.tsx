@@ -22,6 +22,7 @@ import { probeChapters, type Chapter } from '@/lib/ffmpeg/splitChapters'
 import { resetFFmpegAfterFailure, terminateFFmpeg } from '@/lib/ffmpeg/client'
 import { useWakeLock } from '@/lib/hooks/useWakeLock'
 import { useEta } from '@/lib/hooks/useEta'
+import { isWorking } from '@/lib/progress'
 import { extractMetadata } from '@/lib/audio/metadata'
 import { estimateOutputBytes, formatEstimatedSize } from '@/lib/audio/bitrate'
 import { formatBytes, formatDuration } from '@/lib/audio/format'
@@ -30,7 +31,6 @@ import ToolError from '@/components/ToolError'
 import DropPrompt from '@/components/DropPrompt'
 
 const ACCEPTED_EXTENSIONS = ['.m4b', '.m4a']
-const ACTIVE_STATUSES = new Set(['loading-ffmpeg', 'encoding', 'muxing'])
 
 const BITRATE_OPTIONS: { value: Bitrate; hint: string }[] = [
   { value: 64, hint: 'recommended for audiobooks (spoken word)' },
@@ -59,7 +59,7 @@ export default function M4bSplitter() {
   const [downloaded, setDownloaded] = useState(false)
 
   const cancelledRef = useRef(false)
-  const isRunning = ACTIVE_STATUSES.has(progress.status)
+  const isRunning = isWorking(progress.status)
 
   // Keep the screen awake so a long split isn't paused by device sleep.
   useWakeLock(isRunning)

@@ -6,6 +6,18 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 
 ---
 
+## [1.24.0] — 2026-12-05
+
+### Added
+- **A warning before a book that is too long for the browser.** Above about 90 hours, the converter, compressor, merger and Add chapters say before you start that the book is longer than a browser can put together, at any bitrate. You no longer find out from a failed run. In tests a 91-hour book still compressed, and a 104-hour book could not be done.
+
+### Fixed
+- **The compressor and Add chapters keep showing progress to the end.** During the last step ("Finalizing audiobook…"), which takes minutes on a long book, the progress bar disappeared. The screen could also lock, closing the tab gave no warning, and the start button worked again. All tools now share one rule for when they are busy.
+- **Long books need less memory.** The compressor, Add chapters and the merger now let go of the pieces they no longer need before joining them, the most memory-hungry moment of a run. A laptop ran out of memory at that join while compressing a 26-hour book. In tests that book now peaks at about 3.5 GB for the whole browser instead of 4.2 GB, and the join is no longer the peak.
+- **Running out of memory gives advice that helps.** The compressor, Add chapters, merger and editor no longer suggest a lower bitrate: for a whole book the memory needed depends on its length, and a lower bitrate hardly changes it. A 26-hour book failed at 48 and again at 32 kbps. They now suggest closing other tabs and programs or restarting the browser. The converter keeps its advice, since there the bitrate does matter.
+
+---
+
 ## [1.23.2] — 2026-11-27
 
 ### Fixed

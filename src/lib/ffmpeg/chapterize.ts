@@ -510,6 +510,9 @@ export async function chapterizeFile(opts: ChapterizeOptions): Promise<Blob> {
             label: `Encoding chapters… (${done} of ${segCount} done)`,
           }),
       })
+      // The pieces of the original are done with: let the browser free them
+      // before the join, which they made the run's memory peak (see compress.ts).
+      segments.length = 0
       step = 'joining'
       await mountBlobs(ffmpeg, PARTS_DIR, parts.map((data, i) => ({ name: encName(i), data })))
 
@@ -532,6 +535,8 @@ export async function chapterizeFile(opts: ChapterizeOptions): Promise<Blob> {
       tempPaths.push(OUTPUT_PATH)
       await runFFmpeg(ffmpeg, buildMergeMuxArgs({ listPath: LIST_PATH, coverPath, metaPath: META_PATH, output: OUTPUT_PATH, ownCover: true }))
       await unmount(ffmpeg, PARTS_DIR)
+      // Likewise the encoded pieces, before the finished book is read out.
+      parts.length = 0
 
       step = 'reading_output'
       const blob = await takeBlob(ffmpeg, OUTPUT_PATH)
@@ -568,7 +573,7 @@ export async function chapterizeFile(opts: ChapterizeOptions): Promise<Blob> {
   } catch (err) {
     const failure = noteFailureStep(err, step)
     console.error('mp3tom4b chapterize failed:', failure)
-    emit({ status: 'error', percent: 0, label: humanizeFfmpegError(failure) })
+    emit({ status: 'error', percent: 0, label: humanizeFfmpegError(failure, { wholeBook: true }) })
     throw failure
   } finally {
     await unmount(ffmpeg, INPUT_DIR)

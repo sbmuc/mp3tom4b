@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import {
   ENGINE_STACK,
   OUT_OF_MEMORY,
+  OUT_OF_MEMORY_WHOLE_BOOK,
   TOO_BIG_FOR_BROWSER,
   failureDetails,
   failureReason,
@@ -15,6 +16,21 @@ describe('humanizeFfmpegError', () => {
     expect(humanizeFfmpegError(new Error('encoding chapter 3/20: RuntimeError: memory access out of bounds'))).toBe(OUT_OF_MEMORY)
     expect(humanizeFfmpegError('Aborted(OOM). Out of memory')).toBe(OUT_OF_MEMORY)
     expect(humanizeFfmpegError(28)).toBe(OUT_OF_MEMORY)
+  })
+
+  it("doesn't send a tool that reworks one whole book after a lower bitrate", () => {
+    // The Dec 3 compress failure: ffmpeg's ENOMEM at the join, as run.ts reports it.
+    const join = noteFailureStep(new Error('ffmpeg ran out of memory (exit code 1)'), 'joining')
+    expect(humanizeFfmpegError(join, { wholeBook: true })).toBe(OUT_OF_MEMORY_WHOLE_BOOK)
+    expect(humanizeFfmpegError(28, { wholeBook: true })).toBe(OUT_OF_MEMORY_WHOLE_BOOK)
+    expect(OUT_OF_MEMORY_WHOLE_BOOK).toMatch(/length/)
+    expect(OUT_OF_MEMORY_WHOLE_BOOK).not.toMatch(/pick a lower bitrate|a lower bitrate .* needs less/i)
+    // The converter keeps its advice: there the bitrate sets the size of what is held.
+    expect(humanizeFfmpegError(join)).toBe(OUT_OF_MEMORY)
+    // Only memory gets the other text.
+    expect(humanizeFfmpegError(new Error('reading chapter 2/5: file not found'), { wholeBook: true })).toBe(
+      'reading chapter 2/5: file not found',
+    )
   })
 
   it('keeps the chapter and step of other failures', () => {

@@ -8,8 +8,7 @@ import { convertToM4B } from '@/lib/ffmpeg/convert'
 import { editM4B } from '@/lib/ffmpeg/editM4b'
 import { isValidYear } from '@/lib/audio/year'
 import { buildKey, useConversionStore, type LastBuild } from '@/lib/store/conversionStore'
-
-const ACTIVE_STATUSES = new Set(['loading-ffmpeg', 'probing', 'encoding', 'concatenating', 'muxing'])
+import { isWorking } from '@/lib/progress'
 
 export default function ConvertButton() {
   const files = useConversionStore((s) => s.files)
@@ -36,7 +35,7 @@ export default function ConvertButton() {
   // the user has already waited — block until it's removed.
   const unreadableCount = files.filter((f) => f.unreadable).length
   const readableOk = unreadableCount === 0
-  const isRunning = ACTIVE_STATUSES.has(progress.status)
+  const isRunning = isWorking(progress.status)
   // Same files, order and bitrate as the last M4B: only titles, tags or the
   // cover changed, and they go onto that M4B without encoding again.
   const canUpdate = lastBuild != null && lastBuild.key === buildKey(files, bitrate)

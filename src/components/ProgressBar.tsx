@@ -4,15 +4,8 @@ import { useEffect } from 'react'
 import { useConversionStore } from '@/lib/store/conversionStore'
 import { useEta } from '@/lib/hooks/useEta'
 import { useWakeLock } from '@/lib/hooks/useWakeLock'
+import { isWorking } from '@/lib/progress'
 import ToolError from '@/components/ToolError'
-
-const ACTIVE_STATUSES = new Set([
-  'loading-ffmpeg',
-  'probing',
-  'encoding',
-  'concatenating',
-  'muxing',
-])
 
 // Encoding occupies global percent range 10–80; the time left is projected
 // over that step only, where nearly all the time goes.
@@ -23,7 +16,7 @@ export default function ProgressBar() {
   const progress = useConversionStore((s) => s.progress)
   const setProgress = useConversionStore((s) => s.setProgress)
 
-  const isActive = ACTIVE_STATUSES.has(progress.status)
+  const isActive = isWorking(progress.status)
 
   // Warn before leaving while a conversion is running — closing the tab or
   // navigating away throws away all in-progress work (can be 15+ minutes).

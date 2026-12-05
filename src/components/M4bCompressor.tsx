@@ -22,6 +22,7 @@ import { probeM4bInfo, type M4bProbeInfo } from '@/lib/ffmpeg/probeM4b'
 import { resetFFmpegAfterFailure, terminateFFmpeg } from '@/lib/ffmpeg/client'
 import { useWakeLock } from '@/lib/hooks/useWakeLock'
 import { useEta } from '@/lib/hooks/useEta'
+import { isWorking } from '@/lib/progress'
 import { extractMetadata } from '@/lib/audio/metadata'
 import {
   canCompress,
@@ -38,9 +39,9 @@ import OutputPreview from '@/components/OutputPreview'
 import ToolError from '@/components/ToolError'
 import DropPrompt from '@/components/DropPrompt'
 import EditResultButton from '@/components/EditResultButton'
+import TooLongWarning from '@/components/TooLongWarning'
 
 const ACCEPTED_EXTENSIONS = ['.m4b', '.m4a']
-const ACTIVE_STATUSES = new Set(['loading-ffmpeg', 'encoding'])
 
 const BITRATE_HINTS: Record<number, string> = {
   32: 'smallest, best for spoken word in mono',
@@ -80,7 +81,7 @@ export default function M4bCompressor() {
 
   const cancelledRef = useRef(false)
 
-  const isRunning = ACTIVE_STATUSES.has(progress.status)
+  const isRunning = isWorking(progress.status)
 
   // Keep the screen awake so a long compression isn't paused by device sleep.
   useWakeLock(isRunning)
@@ -366,6 +367,7 @@ export default function M4bCompressor() {
                   : `This file is already at about ${currentBitrate} kbps, so ${bitrate} kbps will not make it noticeably smaller. Pick a lower bitrate to shrink it.`}
               </p>
             )}
+            <TooLongWarning durationSec={durationSec} />
           </section>
 
           <div className="mt-6 flex items-center gap-3">

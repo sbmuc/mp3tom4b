@@ -25,6 +25,7 @@ import { probeChapters } from '@/lib/ffmpeg/splitChapters'
 import { resetFFmpegAfterFailure, terminateFFmpeg } from '@/lib/ffmpeg/client'
 import { useWakeLock } from '@/lib/hooks/useWakeLock'
 import { useEta } from '@/lib/hooks/useEta'
+import { isWorking } from '@/lib/progress'
 import { extractMetadata } from '@/lib/audio/metadata'
 import { isValidYear, YEAR_PROBLEM } from '@/lib/audio/year'
 import { coverProblem, IMAGE_ACCEPT } from '@/lib/image/validate'
@@ -39,7 +40,6 @@ import { takeEditorHandoff } from '@/lib/handoff'
 import { timedRows } from '@/lib/audio/chapterList'
 
 const ACCEPTED_EXTENSIONS = ['.m4b', '.m4a']
-const ACTIVE_STATUSES = new Set(['loading-ffmpeg', 'muxing'])
 const GENRES: Genre[] = ['Audiobook', 'Podcast', 'Lecture', 'Other']
 const idleProgress: ConversionProgress = { status: 'idle', percent: 0, label: '' }
 
@@ -108,7 +108,7 @@ export default function M4bEditor() {
   const [downloaded, setDownloaded] = useState(false)
 
   const cancelledRef = useRef(false)
-  const isRunning = ACTIVE_STATUSES.has(progress.status)
+  const isRunning = isWorking(progress.status)
 
   useWakeLock(isRunning)
   const eta = useEta(progress.percent / 100, isRunning)
