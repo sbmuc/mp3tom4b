@@ -218,6 +218,11 @@ export async function compressM4B(opts: CompressOptions): Promise<Blob> {
             label: `Compressing chapters… (${done} of ${count} done)`,
           }),
       })
+      // The pieces of the original are done with: let the browser free them
+      // before the join. Holding them, the join was the run's memory peak: a
+      // Windows laptop ran out there on a 26-hour book, for which all of
+      // Chrome reached 4.2 GB (about 3.5 GB with the pieces let go).
+      segments.length = 0
       step = 'joining'
       await mountBlobs(ffmpeg, PARTS_DIR, parts.map((data, i) => ({ name: encName(i), data })))
 
@@ -241,6 +246,8 @@ export async function compressM4B(opts: CompressOptions): Promise<Blob> {
       tempPaths.push(OUTPUT_PATH)
       await runFFmpeg(ffmpeg, buildParallelMuxArgs({ listPath: LIST_PATH, coverPath, metaPath: META_PATH, output: OUTPUT_PATH }))
       await unmount(ffmpeg, PARTS_DIR)
+      // Likewise the encoded pieces, before the finished book is read out.
+      parts.length = 0
 
       step = 'reading_output'
       const blob = await takeBlob(ffmpeg, OUTPUT_PATH)
@@ -282,7 +289,7 @@ export async function compressM4B(opts: CompressOptions): Promise<Blob> {
   } catch (err) {
     const failure = noteFailureStep(err, step)
     console.error('mp3tom4b compression failed:', failure)
-    emit({ status: 'error', percent: 0, label: humanizeFfmpegError(failure) })
+    emit({ status: 'error', percent: 0, label: humanizeFfmpegError(failure, { wholeBook: true }) })
     throw failure
   } finally {
     await unmount(ffmpeg, INPUT_DIR)

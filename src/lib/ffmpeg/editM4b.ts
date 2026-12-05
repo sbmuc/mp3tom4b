@@ -203,7 +203,7 @@ export async function editM4B(opts: EditOptions): Promise<Blob> {
   } catch (err) {
     const failure = noteFailureStep(err, step)
     console.error('mp3tom4b edit failed:', failure)
-    emit({ status: 'error', percent: 0, label: humanizeFfmpegError(failure) })
+    emit({ status: 'error', percent: 0, label: humanizeFfmpegError(failure, { wholeBook: true }) })
     throw failure
   } finally {
     await unmount(ffmpeg, INPUT_DIR)

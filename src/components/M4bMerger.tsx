@@ -49,6 +49,7 @@ import { ENGINE_DOWNLOAD_FAILED, isEngineLoadError } from '@/lib/ffmpeg/errors'
 import { resetFFmpegAfterFailure, terminateFFmpeg } from '@/lib/ffmpeg/client'
 import { useWakeLock } from '@/lib/hooks/useWakeLock'
 import { useEta } from '@/lib/hooks/useEta'
+import { isWorking } from '@/lib/progress'
 import { guessType, isZipFile, unzipFiles } from '@/lib/archive/zip'
 import { extractMetadata } from '@/lib/audio/metadata'
 import { isValidYear, YEAR_PROBLEM } from '@/lib/audio/year'
@@ -62,9 +63,9 @@ import WhereToListen from '@/components/WhereToListen'
 import ToolError from '@/components/ToolError'
 import DropPrompt from '@/components/DropPrompt'
 import EditResultButton from '@/components/EditResultButton'
+import TooLongWarning from '@/components/TooLongWarning'
 
 const ACCEPTED_EXTENSIONS = ['.m4b', '.m4a']
-const ACTIVE_STATUSES = new Set(['loading-ffmpeg', 'encoding', 'concatenating', 'muxing'])
 const GENRES: Genre[] = ['Audiobook', 'Podcast', 'Lecture', 'Other']
 const BITRATES: Bitrate[] = [64, 96, 128]
 const idleProgress: ConversionProgress = { status: 'idle', percent: 0, label: '' }
@@ -190,7 +191,7 @@ export default function M4bMerger() {
 
   const prefilledRef = useRef(false)
   const cancelledRef = useRef(false)
-  const isRunning = ACTIVE_STATUSES.has(progress.status)
+  const isRunning = isWorking(progress.status)
 
   useWakeLock(isRunning)
   const eta = useEta(progress.percent / 100, isRunning)
@@ -622,6 +623,7 @@ export default function M4bMerger() {
               Drag to reorder, or tab to a handle and use ↑ ↓. The books are joined top-to-bottom; chapters are placed on
               one continuous timeline.
             </p>
+            <TooLongWarning durationSec={totalDurationMs / 1000} advice="Merge fewer books into one." />
           </section>
 
           {/* Re-encode notice */}

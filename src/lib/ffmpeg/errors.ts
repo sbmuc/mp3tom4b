@@ -79,7 +79,16 @@ export const TOO_BIG_FOR_BROWSER =
   "This audiobook is too big for your browser to put together. Pick a lower bitrate, or convert the book in two parts."
 
 export const OUT_OF_MEMORY =
-  'Your browser ran out of memory. Close other tabs and try again; a lower bitrate or a shorter audiobook needs less memory.'
+  'Your browser ran out of memory. Close other tabs and programs and try again; a lower bitrate or a shorter audiobook needs less memory.'
+
+/**
+ * The same for a tool that reworks one whole book (compress, add chapters,
+ * merge, edit): what it takes grows with the book's length, and a lower
+ * bitrate hardly changes it. A 25.9-hour book failed to compress at 48, 48 and
+ * then 32 kbps, ten minutes each time, on the advice above.
+ */
+export const OUT_OF_MEMORY_WHOLE_BOOK =
+  "Your browser ran out of memory. Close other tabs and programs, or restart the browser, then try again. What this takes grows with the audiobook's length; a lower bitrate hardly changes it."
 
 export const ENGINE_DOWNLOAD_FAILED =
   "The converter couldn't be downloaded. Check your internet connection, or whether an ad or content blocker stops it, then try again. Your files are still here and haven't been sent anywhere."
@@ -112,16 +121,19 @@ export function readFailureMessage(err: unknown, fallback: string): string {
  * Map a raw error from ffmpeg.wasm into a user-readable label.
  * ffmpeg.wasm throws numbers (POSIX codes), bare strings, or Error objects
  * with cryptic wasm messages — none of which mean anything to end users.
+ * `wholeBook`: the tool reworks one whole book, so running out of memory is
+ * about its length (OUT_OF_MEMORY_WHOLE_BOOK).
  */
-export function humanizeFfmpegError(err: unknown): string {
+export function humanizeFfmpegError(err: unknown, opts: { wholeBook?: boolean } = {}): string {
   if (isEngineLoadError(err)) return ENGINE_DOWNLOAD_FAILED
   const raw = extractMessage(err)
+  const outOfMemory = opts.wholeBook ? OUT_OF_MEMORY_WHOLE_BOOK : OUT_OF_MEMORY
 
   // Memory exhaustion — by far the most common failure on large audiobooks.
-  // What it takes is about twice the finished file, so the bitrate and length
-  // matter; the number of files doesn't.
+  // Converting, what it takes is about twice the finished file, so the
+  // bitrate and length matter; the number of files doesn't.
   if (OUT_OF_MEMORY_PATTERN.test(raw)) {
-    return OUT_OF_MEMORY
+    return outOfMemory
   }
 
   if (NOT_READABLE_PATTERN.test(raw)) {
@@ -140,7 +152,7 @@ export function humanizeFfmpegError(err: unknown): string {
 
   // POSIX-style error codes thrown as plain numbers by ffmpeg.wasm.
   if (typeof err === 'number') {
-    if (err === 28) return OUT_OF_MEMORY
+    if (err === 28) return outOfMemory
     if (err === 1) return "Couldn't read one of the input files. It may be corrupt or in an unsupported codec."
     return `Conversion failed with code ${err}.`
   }

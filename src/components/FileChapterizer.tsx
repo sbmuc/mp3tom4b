@@ -38,6 +38,7 @@ import { probeDurationMs } from '@/lib/ffmpeg/probe'
 import { getFFmpeg, resetFFmpegAfterFailure, terminateFFmpeg } from '@/lib/ffmpeg/client'
 import { useWakeLock } from '@/lib/hooks/useWakeLock'
 import { useEta } from '@/lib/hooks/useEta'
+import { isWorking } from '@/lib/progress'
 import { extractMetadata } from '@/lib/audio/metadata'
 import { readPlaybackInfo } from '@/lib/audio/playback'
 import { isValidYear, YEAR_PROBLEM } from '@/lib/audio/year'
@@ -53,10 +54,10 @@ import WhereToListen from '@/components/WhereToListen'
 import ToolError from '@/components/ToolError'
 import DropPrompt from '@/components/DropPrompt'
 import EditResultButton from '@/components/EditResultButton'
+import TooLongWarning from '@/components/TooLongWarning'
 
 // Every audio format the converter takes, plus a finished M4B.
 const ACCEPTED_EXTENSIONS = [...AUDIO_EXTENSIONS, '.m4b']
-const BUSY_STATUSES = new Set(['loading-ffmpeg', 'probing', 'encoding'])
 const GENRES: Genre[] = ['Audiobook', 'Podcast', 'Lecture', 'Other']
 const BITRATES: Bitrate[] = [32, 48, 64, 96, 128]
 const idleProgress: ConversionProgress = { status: 'idle', percent: 0, label: '' }
@@ -178,9 +179,10 @@ export default function FileChapterizer() {
   const [playedSec, setPlayedSec] = useState(0)
 
   const cancelledRef = useRef(false)
-  const isBusy = BUSY_STATUSES.has(progress.status)
-  const isEncoding = progress.status === 'encoding' || progress.status === 'loading-ffmpeg'
+  const isBusy = isWorking(progress.status)
+  // The silence scan reports as 'probing'; everything else busy is the conversion.
   const isDetecting = progress.status === 'probing'
+  const isEncoding = isBusy && !isDetecting
 
   useWakeLock(isBusy)
   const eta = useEta(progress.percent / 100, isBusy)
@@ -991,6 +993,7 @@ export default function FileChapterizer() {
                   : '64 kbps is the audiobook standard.'}
               </p>
             </div>
+            <TooLongWarning durationSec={durationMs / 1000} />
           </section>
 
           {/* Convert */}

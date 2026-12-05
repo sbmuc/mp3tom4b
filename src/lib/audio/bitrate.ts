@@ -65,6 +65,17 @@ export function estimateOutputBytes(totalSeconds: number, bitrateKbps: number): 
  */
 export const LIKELY_TOO_BIG_BYTES = 2 * 1024 * 1024 * 1024
 
+/**
+ * Above this length an M4B may not come together in a browser at all, at any
+ * bitrate: ffmpeg keeps an entry for every AAC frame (about 155,000 an hour at
+ * 44.1 kHz) in its memory, which can't grow past 2 GB. Measured with the
+ * shipped core (Dec 2026): Chrome compressed a 91-hour book, but the core
+ * couldn't write a 104-hour M4B ("Out of memory") and compressing a 104-hour
+ * book stopped at once. Warned about, not blocked: the limit lies somewhere
+ * in between, and a book at a lower sample rate has fewer frames.
+ */
+export const LIKELY_TOO_LONG_SEC = 90 * 3600
+
 /** Format an estimated byte count for display, e.g. "~340 MB" or "~12 MB". */
 export function formatEstimatedSize(bytes: number): string {
   if (bytes <= 0) return ''

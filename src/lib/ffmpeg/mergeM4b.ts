@@ -334,6 +334,9 @@ export async function mergeM4B(opts: MergeOptions): Promise<Blob> {
       ffmpeg.off('log', onLog)
     }
     await unmount(ffmpeg, PARTS_DIR)
+    // The parts are done with: let the browser free them before the finished
+    // book is read out (as compress.ts does).
+    partBlobs.length = 0
 
     step = 'reading_output'
     const blob = await takeBlob(ffmpeg, OUTPUT_PATH)
@@ -342,7 +345,7 @@ export async function mergeM4B(opts: MergeOptions): Promise<Blob> {
   } catch (err) {
     const failure = noteFailureStep(err, step)
     console.error('mp3tom4b merge failed:', failure)
-    emit({ status: 'error', percent: 0, label: humanizeFfmpegError(failure) })
+    emit({ status: 'error', percent: 0, label: humanizeFfmpegError(failure, { wholeBook: true }) })
     throw failure
   } finally {
     await unmount(ffmpeg, INPUT_DIR)

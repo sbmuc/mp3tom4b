@@ -10,11 +10,13 @@ import {
   estimateOutputBytes,
   formatEstimatedSize,
   LIKELY_TOO_BIG_BYTES,
+  LIKELY_TOO_LONG_SEC,
   lowSourceKbps,
   type BitrateAdvice,
 } from '@/lib/audio/bitrate'
 import { pickEncodeTarget } from '@/lib/ffmpeg/concatPlan'
 import type { Bitrate } from '@/types'
+import TooLongWarning from '@/components/TooLongWarning'
 
 interface Option {
   value: Bitrate
@@ -101,7 +103,10 @@ export default function BitrateSelector() {
   const estimatedBytes = totalSeconds > 0 ? estimateOutputBytes(totalSeconds, actualKbps) : 0
   const estimateLabel = formatEstimatedSize(estimatedBytes)
   const advice = bitrateAdvice(bitrate, readable)
-  const tooBig = estimatedBytes > LIKELY_TOO_BIG_BYTES
+  // Too long to put together at any bitrate: said instead of "too big", whose
+  // advice (a lower bitrate) wouldn't help.
+  const tooLong = totalSeconds > LIKELY_TOO_LONG_SEC
+  const tooBig = !tooLong && estimatedBytes > LIKELY_TOO_BIG_BYTES
   const at64 = formatEstimatedSize(estimateOutputBytes(totalSeconds, effectiveKbps(DEFAULT_BITRATE, target)))
   const mixedSources = new Set(readable.map((f) => f.sourceBitrateKbps)).size > 1
 
@@ -174,6 +179,7 @@ export default function BitrateSelector() {
           </p>
         </div>
       )}
+      <TooLongWarning durationSec={totalSeconds} advice="Convert the book in two parts." />
 
       {advice && (
         <div
