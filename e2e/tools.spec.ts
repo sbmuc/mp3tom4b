@@ -4,7 +4,7 @@
  * where it matters the chapters in the preview player). They catch what the
  * Node tests can't: bundling of the ffmpeg worker, headers, browser APIs.
  */
-import { readFileSync } from 'node:fs'
+import { copyFileSync, readFileSync, unlinkSync } from 'node:fs'
 import { expect, test as base } from '@playwright/test'
 import { fixture } from './fixtures'
 
@@ -65,6 +65,23 @@ test('converter: chapter MP3s and a dropped cover become one chaptered M4B', asy
   await expect(page.getByRole('heading', { name: 'Where to listen' })).toBeVisible()
   await page.getByText('Preview: listen and check the chapters').click()
   await expect(page.getByText('2 chapters')).toBeVisible()
+})
+
+test('converter: a cover deleted from the disk after it was dropped still goes in', async ({ page }) => {
+  // A visitor making book after book lost a run when the cover file changed
+  // between dropping it and the end of the conversion: Chrome reads a dropped
+  // file from the disk each time, and said "The source image could not be
+  // decoded." The cover is now kept in memory from the moment it is dropped.
+  const cover = fixture('cover-to-delete.jpg')
+  copyFileSync(fixture('cover.jpg'), cover)
+  await page.goto('/')
+  await page
+    .getByLabel('Choose audio files and a cover image')
+    .setInputFiles([fixture('chapter-1.mp3'), fixture('chapter-2.mp3'), cover])
+  await expect(page.getByText('from drop')).toBeVisible()
+  unlinkSync(cover)
+  await page.getByRole('button', { name: 'Convert to M4B' }).click()
+  await expect(page.getByText('Your audiobook is ready')).toBeVisible()
 })
 
 test('converter: the result opens in the editor', async ({ page }) => {

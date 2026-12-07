@@ -142,14 +142,36 @@ describe('resizeCoverImage', () => {
   })
 })
 
-describe('coverProblem', () => {
+describe('pickCover', () => {
+  const problemOf = (p: { ok: boolean; problem?: string }) => (p.ok ? null : p.problem)
+
   it("says why an image can't be the cover", async () => {
-    const { coverProblem } = await import('@/lib/image/validate')
+    const { pickCover } = await import('@/lib/image/validate')
     vi.stubGlobal('createImageBitmap', vi.fn(async () => Promise.reject(new Error('decode'))))
-    expect(await coverProblem(new File([], 'IMG_0001.HEIC', { type: 'image/heic' }))).toMatch(/HEIC image .* this browser can't open/)
-    expect(await coverProblem(new File([], 'broken.jpg', { type: 'image/jpeg' }))).toBe('That image could not be read. Try a different JPG, PNG or WebP.')
-    expect(await coverProblem(new File([], 'notes.txt', { type: 'text/plain' }))).toBe('"notes.txt" isn\'t an image. Pick a JPG, PNG or WebP.')
-    vi.stubGlobal('createImageBitmap', vi.fn(async () => ({ width: 1, height: 1, close: () => {} })))
-    expect(await coverProblem(new File([], 'cover.webp', { type: 'image/webp' }))).toBeNull()
+    expect(problemOf(await pickCover(new File([], 'IMG_0001.HEIC', { type: 'image/heic' })))).toMatch(/HEIC image .* this browser can't open/)
+    expect(problemOf(await pickCover(new File([], 'broken.jpg', { type: 'image/jpeg' })))).toBe('That image could not be read. Try a different JPG, PNG or WebP.')
+    expect(problemOf(await pickCover(new File([], 'broken.jpg', { type: 'image/jpeg' }), 'Skipped.'))).toBe('Skipped.')
+    expect(problemOf(await pickCover(new File([], 'notes.txt', { type: 'text/plain' })))).toBe('"notes.txt" isn\'t an image. Pick a JPG, PNG or WebP.')
+  })
+
+  it('keeps a copy in memory, so the file on disk can change afterwards', async () => {
+    const { pickCover } = await import('@/lib/image/validate')
+    const decoded: Blob[] = []
+    vi.stubGlobal('createImageBitmap', vi.fn(async (b: Blob) => (decoded.push(b), { width: 1, height: 1, close: () => {} })))
+    const onDisk = new File([new Uint8Array([1, 2, 3])], 'cover.webp', { type: 'image/webp', lastModified: 42 })
+    const picked = await pickCover(onDisk)
+    if (!picked.ok) throw new Error(picked.problem)
+    expect(picked.cover).not.toBe(onDisk)
+    expect([picked.cover.name, picked.cover.type, picked.cover.lastModified]).toEqual(['cover.webp', 'image/webp', 42])
+    expect(new Uint8Array(await picked.cover.arrayBuffer())).toEqual(new Uint8Array([1, 2, 3]))
+    // The check decoded the copy, not the reference to the disk.
+    expect(decoded).toEqual([picked.cover])
+  })
+
+  it('turns a file that is already gone into a problem, not an exception', async () => {
+    const { pickCover } = await import('@/lib/image/validate')
+    const gone = new File([], 'cover.jpg', { type: 'image/jpeg' })
+    gone.arrayBuffer = () => Promise.reject(new DOMException('A requested file could not be found', 'NotFoundError'))
+    expect(problemOf(await pickCover(gone))).toBe('That image could not be read. Try a different JPG, PNG or WebP.')
   })
 })

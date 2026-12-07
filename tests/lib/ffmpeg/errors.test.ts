@@ -241,6 +241,34 @@ describe('a failed engine download', () => {
     const err = new EngineLoadError('Failed to fetch')
     expect(readFailureMessage(err, 'Could not read that file.')).toBe(ENGINE_DOWNLOAD_FAILED)
     expect(readFailureMessage(new Error('moov atom not found'), 'Could not read that file.')).toBe('Could not read that file.')
-    expect(failureDetails(err)).toEqual({ errorClass: 'EngineLoadError' })
+    expect(failureDetails(err)).toEqual({ errorClass: 'EngineLoadError', engineError: 'network' })
+  })
+
+  it('counts how it failed: no answer, an HTTP error, broken off, or no memory for it', async () => {
+    const { EngineLoadError, failureDetails, interruptedKind } = await import('@/lib/ffmpeg/errors')
+    expect(failureDetails(new EngineLoadError('HTTP 503', 'http_503')).engineError).toBe('http_503')
+    expect(interruptedKind(new TypeError('network error'))).toBe('interrupted')
+    expect(interruptedKind(new RangeError('Array buffer allocation failed'))).toBe('memory')
+    expect(interruptedKind('Out of memory')).toBe('memory')
+    expect(failureDetails(new Error('encoding chapter 1/3: x')).engineError).toBeUndefined()
+  })
+})
+
+describe('a cover that fails to be made', () => {
+  it('says so in words, in place of "The source image could not be decoded."', async () => {
+    const { COVER_UNUSABLE, humanizeFfmpegError, noteFailureStep, failureDetails } = await import('@/lib/ffmpeg/errors')
+    const decode = new DOMException('The source image could not be decoded.', 'InvalidStateError')
+    const err = noteFailureStep(decode, 'cover')
+    expect(humanizeFfmpegError(err)).toBe(COVER_UNUSABLE)
+    expect(humanizeFfmpegError(noteFailureStep(new Error('Canvas toBlob failed'), 'cover'), { wholeBook: true })).toBe(COVER_UNUSABLE)
+    expect(failureDetails(err)).toEqual({ errorClass: 'InvalidStateError', step: 'cover' })
+  })
+
+  it('leaves other failures at that step, and the same error elsewhere, alone', async () => {
+    const { COVER_UNUSABLE, OUT_OF_MEMORY, humanizeFfmpegError, noteFailureStep } = await import('@/lib/ffmpeg/errors')
+    expect(humanizeFfmpegError(noteFailureStep(new RangeError('Array buffer allocation failed'), 'cover'))).toBe(OUT_OF_MEMORY)
+    expect(humanizeFfmpegError(noteFailureStep('FS error', 'cover'))).not.toBe(COVER_UNUSABLE)
+    const elsewhere = new DOMException('The source image could not be decoded.', 'InvalidStateError')
+    expect(humanizeFfmpegError(noteFailureStep(elsewhere, 'reading'))).not.toBe(COVER_UNUSABLE)
   })
 })

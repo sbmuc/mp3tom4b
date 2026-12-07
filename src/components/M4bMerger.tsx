@@ -53,7 +53,7 @@ import { isWorking } from '@/lib/progress'
 import { guessType, isZipFile, unzipFiles } from '@/lib/archive/zip'
 import { extractMetadata } from '@/lib/audio/metadata'
 import { isValidYear, YEAR_PROBLEM } from '@/lib/audio/year'
-import { coverProblem, IMAGE_ACCEPT } from '@/lib/image/validate'
+import { pickCover, IMAGE_ACCEPT } from '@/lib/image/validate'
 import { fileNameToChapterTitle, formatBytes, formatDuration } from '@/lib/audio/format'
 import { safeFileName } from '@/lib/format/fileName'
 import { EMPTY_METADATA, type Bitrate, type ConversionMetadata, type ConversionProgress, type Genre } from '@/types'
@@ -411,13 +411,14 @@ export default function M4bMerger() {
 
   // ---- cover actions ----
   const replaceCover = async (f: File) => {
-    const problem = await coverProblem(f)
-    if (problem) {
-      setCoverError(problem)
+    // Kept in memory, so changing the file on disk later can't break the merge.
+    const picked = await pickCover(f)
+    if (!picked.ok) {
+      setCoverError(picked.problem)
       return
     }
     setCoverError(null)
-    setReplaceFile(f)
+    setReplaceFile(picked.cover)
     setCoverMode('replace')
   }
   const removeCover = () => {

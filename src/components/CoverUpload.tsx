@@ -4,7 +4,7 @@ import { useCallback, useEffect, useState } from 'react'
 import { useDropzone } from 'react-dropzone'
 import { ImageIcon, X } from 'lucide-react'
 import { useConversionStore } from '@/lib/store/conversionStore'
-import { coverProblem, IMAGE_ACCEPT, IMAGE_FORMATS_LABEL } from '@/lib/image/validate'
+import { pickCover, IMAGE_ACCEPT, IMAGE_FORMATS_LABEL } from '@/lib/image/validate'
 import DropPrompt from '@/components/DropPrompt'
 
 
@@ -32,14 +32,15 @@ export default function CoverUpload() {
       // Validate up front with the same decoder the conversion uses, so a
       // corrupt image fails here instead of after a long encode. Every file
       // gets here: an `accept` filter used to drop WebP, GIF and HEIC
-      // without a word.
-      const problem = await coverProblem(file)
-      if (problem) {
-        setError(problem)
+      // without a word. Kept in memory, so changing the file on disk later
+      // can't break the conversion.
+      const picked = await pickCover(file)
+      if (!picked.ok) {
+        setError(picked.problem)
         return
       }
       setError(null)
-      setCoverFile(file)
+      setCoverFile(picked.cover)
     },
     [setCoverFile]
   )

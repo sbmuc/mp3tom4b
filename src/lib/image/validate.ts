@@ -52,13 +52,38 @@ export function unreadableImageMessage(file: File, fallback: string): string {
 }
 
 /**
- * Whether a file picked or dropped as the cover can be used, and if not, what
- * to tell the user. Shared by every tool's cover picker.
+ * A copy of `file` held in memory. A picked or dropped File is only a
+ * reference to the file on disk, read again each time it is used: once that
+ * file is changed, merely touched, or deleted, Chrome's createImageBitmap()
+ * throws "InvalidStateError: The source image could not be decoded." The
+ * converter used the cover only after the whole encode, so a visitor making
+ * book after book lost a run that way (Dec 2026). A cover is small, so holding
+ * its bytes costs nothing.
  */
-export async function coverProblem(file: File): Promise<string | null> {
+export async function inMemory(file: File): Promise<File> {
+  return new File([await file.arrayBuffer()], file.name, { type: file.type, lastModified: file.lastModified })
+}
+
+export type PickedCover = { ok: true; cover: File } | { ok: false; problem: string }
+
+const UNREADABLE_IMAGE = 'That image could not be read. Try a different JPG, PNG or WebP.'
+
+/**
+ * A file picked or dropped as the cover: its in-memory copy (inMemory) when
+ * the browser can decode it, else what to tell the user (`unreadable` when it
+ * can't be read). Shared by every tool's cover picker.
+ */
+export async function pickCover(file: File, unreadable = UNREADABLE_IMAGE): Promise<PickedCover> {
   if (!file.type.startsWith('image/') && !isImageName(file.name)) {
-    return `"${file.name}" isn't an image. Pick a JPG, PNG or WebP.`
+    return { ok: false, problem: `"${file.name}" isn't an image. Pick a JPG, PNG or WebP.` }
   }
-  if (await isDecodableImage(file)) return null
-  return unreadableImageMessage(file, 'That image could not be read. Try a different JPG, PNG or WebP.')
+  let cover: File
+  try {
+    cover = await inMemory(file)
+  } catch {
+    // Gone or changed between the pick and now.
+    return { ok: false, problem: unreadable }
+  }
+  if (await isDecodableImage(cover)) return { ok: true, cover }
+  return { ok: false, problem: unreadableImageMessage(file, unreadable) }
 }

@@ -42,7 +42,7 @@ import { isWorking } from '@/lib/progress'
 import { extractMetadata } from '@/lib/audio/metadata'
 import { readPlaybackInfo } from '@/lib/audio/playback'
 import { isValidYear, YEAR_PROBLEM } from '@/lib/audio/year'
-import { coverProblem, IMAGE_ACCEPT, isDecodableImage } from '@/lib/image/validate'
+import { pickCover, IMAGE_ACCEPT, isDecodableImage } from '@/lib/image/validate'
 import { formatBytes, formatDuration } from '@/lib/audio/format'
 import { safeFileName } from '@/lib/format/fileName'
 import { EMPTY_METADATA, type Bitrate, type ConversionMetadata, type ConversionProgress, type Genre } from '@/types'
@@ -475,13 +475,14 @@ export default function FileChapterizer() {
 
   // ---- cover actions ----
   const replaceCover = async (f: File) => {
-    const problem = await coverProblem(f)
-    if (problem) {
-      setCoverError(problem)
+    // Kept in memory, so changing the file on disk later can't break the run.
+    const picked = await pickCover(f)
+    if (!picked.ok) {
+      setCoverError(picked.problem)
       return
     }
     setCoverError(null)
-    setReplaceFile(f)
+    setReplaceFile(picked.cover)
     setCoverMode('replace')
   }
 

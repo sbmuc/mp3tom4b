@@ -428,6 +428,19 @@ export async function convertToM4B(opts: ConvertOptions): Promise<ConvertResult>
   const tempPaths: string[] = []
 
   try {
+    // 0. The cover first, so one that can't be used fails now rather than
+    // after the whole encode, where it used to be made (step 5).
+    let coverJpeg: Uint8Array | null = null
+    if (coverFile) {
+      emit({ status: 'probing', percent: 2, label: 'Preparing cover art…' })
+      try {
+        coverJpeg = new Uint8Array(await (await resizeCoverImage(coverFile)).arrayBuffer())
+      } catch (err) {
+        // Its own step in the failure count, and its own message.
+        throw noteFailureStep(err, 'cover')
+      }
+    }
+
     // 1. Probe durations
     const segments: Array<{ title: string; durationMs: number; ext: string }> = []
     for (let i = 0; i < files.length; i++) {
@@ -506,18 +519,10 @@ export async function convertToM4B(opts: ConvertOptions): Promise<ConvertResult>
     await ffmpeg.writeFile(META_PATH, new TextEncoder().encode(ffmetaCombined))
     tempPaths.push(META_PATH)
 
-    // 5. Cover art
+    // 5. Cover art, made in step 0.
     let hasCover = false
-    if (coverFile) {
-      emit({ status: 'muxing', percent: 86, label: 'Preparing cover art…' })
-      try {
-        const resized = await resizeCoverImage(coverFile)
-        await ffmpeg.writeFile(COVER_PATH, new Uint8Array(await resized.arrayBuffer()))
-      } catch (err) {
-        // Its own step in the failure count: an undecodable cover read as an
-        // unexplained InvalidStateError near the end of a conversion.
-        throw noteFailureStep(err, 'cover')
-      }
+    if (coverJpeg) {
+      await ffmpeg.writeFile(COVER_PATH, coverJpeg)
       tempPaths.push(COVER_PATH)
       hasCover = true
     }
