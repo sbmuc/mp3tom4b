@@ -6,6 +6,17 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 
 ---
 
+## [1.24.2] — 2026-12-07
+
+### Fixed
+- **A cover changed on disk after you added it no longer breaks the conversion.** The browser read a dropped or picked cover from the disk again only at the end of the conversion. If the image had been replaced, moved or even just saved again in the meantime, the run failed after the whole encode with "The source image could not be decoded." Every tool now keeps its own copy of the cover from the moment you add it.
+- **A cover that can't be used is found before encoding, with a clear message.** The converter now prepares the cover first, so a problem stops the run at once instead of after the encode, and the message says the cover couldn't be used and that the audio files are fine.
+
+### Changed
+- When the converter can't be downloaded, the failure counts now say how: no answer, an error from the server, a download that broke off, or no memory for it. Nothing about the files; the privacy policy already covers "the kind of error".
+
+---
+
 ## [1.24.1] — 2026-12-05
 
 ### Changed

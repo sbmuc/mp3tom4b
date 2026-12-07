@@ -1,7 +1,7 @@
 'use client'
 
 import { FFmpeg } from '@ffmpeg/ffmpeg'
-import { EngineLoadError } from './errors'
+import { EngineLoadError, interruptedKind } from './errors'
 
 const CORE_VERSION = '0.12.6'
 // Self-hosted ffmpeg-core to keep the privacy promise airtight: no third-party
@@ -64,14 +64,15 @@ async function coreBlobUrl(url: string, type: string): Promise<string> {
   try {
     res = await fetch(url)
   } catch (err) {
-    throw new EngineLoadError(err instanceof Error ? err.message : String(err))
+    throw new EngineLoadError(err instanceof Error ? err.message : String(err), 'network')
   }
-  if (!res.ok) throw new EngineLoadError(`HTTP ${res.status} for ${url}`)
+  if (!res.ok) throw new EngineLoadError(`HTTP ${res.status} for ${url}`, `http_${res.status}`)
   try {
     return URL.createObjectURL(new Blob([await res.arrayBuffer()], { type }))
   } catch (err) {
-    // The connection dropped halfway through the download.
-    throw new EngineLoadError(err instanceof Error ? err.message : String(err))
+    // The connection dropped halfway through the download, or there was no
+    // room for it.
+    throw new EngineLoadError(err instanceof Error ? err.message : String(err), interruptedKind(err))
   }
 }
 

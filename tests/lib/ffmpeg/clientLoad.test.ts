@@ -41,6 +41,16 @@ describe('getFFmpeg when the engine download fails', () => {
     const err = await getFFmpeg().catch((e: unknown) => e)
     expect(err).toBeInstanceOf(EngineLoadError)
     expect((err as Error).message).toContain('HTTP 403')
+    expect((err as EngineLoadError).kind).toBe('http_403')
+  })
+
+  it('tells a download that broke off from one that never got an answer', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => Promise.reject(new TypeError('Failed to fetch'))))
+    expect(((await getFFmpeg().catch((e: unknown) => e)) as EngineLoadError).kind).toBe('network')
+    const broken = okResponse()
+    broken.arrayBuffer = () => Promise.reject(new TypeError('network error'))
+    vi.stubGlobal('fetch', vi.fn(async () => broken))
+    expect(((await getFFmpeg().catch((e: unknown) => e)) as EngineLoadError).kind).toBe('interrupted')
   })
 
   it('tries again on the next call instead of keeping the failed attempt', async () => {

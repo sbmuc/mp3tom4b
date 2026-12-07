@@ -28,7 +28,7 @@ import { useEta } from '@/lib/hooks/useEta'
 import { isWorking } from '@/lib/progress'
 import { extractMetadata } from '@/lib/audio/metadata'
 import { isValidYear, YEAR_PROBLEM } from '@/lib/audio/year'
-import { coverProblem, IMAGE_ACCEPT } from '@/lib/image/validate'
+import { pickCover, IMAGE_ACCEPT } from '@/lib/image/validate'
 import { formatBytes } from '@/lib/audio/format'
 import OutputPreview from '@/components/OutputPreview'
 import { EMPTY_METADATA, type ConversionMetadata, type ConversionProgress, type Genre } from '@/types'
@@ -233,13 +233,14 @@ export default function M4bEditor() {
 
   // ---- cover actions ----
   const replaceCover = async (f: File) => {
-    const problem = await coverProblem(f)
-    if (problem) {
-      setCoverError(problem)
+    // Kept in memory, so changing the file on disk later can't break the save.
+    const picked = await pickCover(f)
+    if (!picked.ok) {
+      setCoverError(picked.problem)
       return
     }
     setCoverError(null)
-    setReplaceFile(f)
+    setReplaceFile(picked.cover)
     setCoverMode('replace')
   }
   const removeCover = () => {

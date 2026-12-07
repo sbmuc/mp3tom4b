@@ -35,6 +35,9 @@ const NOT_READABLE_PATTERN =
   /NotReadableError|could not be read, typically due to permission problems|NotFoundError|requested file or directory could not be found/i
 // Steps that read the encoded parts kept in the page, not the user's files.
 const PART_STEP_PATTERN = /^(joining chapters|reading encoded output of)\b/i
+// The cover image couldn't be decoded or saved as a JPEG (resize.ts). Chrome:
+// "InvalidStateError: The source image could not be decoded."
+const COVER_IMAGE_PATTERN = /source image could not be decoded|InvalidStateError|EncodingError|Canvas toBlob failed/i
 
 /**
  * Where a tool was when it failed, for the anonymous failure counts. Kept next
@@ -90,8 +93,21 @@ export const OUT_OF_MEMORY =
 export const OUT_OF_MEMORY_WHOLE_BOOK =
   "Your browser ran out of memory. Close other tabs and programs, or restart the browser, then try again. What this takes grows with the audiobook's length; a lower bitrate hardly changes it."
 
+/** The cover image failed to be made into the JPEG that goes into the book. */
+export const COVER_UNUSABLE =
+  "The cover image couldn't be used. Add it again or pick another image, then try again. Your audio files are fine."
+
 export const ENGINE_DOWNLOAD_FAILED =
   "The converter couldn't be downloaded. Check your internet connection, or whether an ad or content blocker stops it, then try again. Your files are still here and haven't been sent anywhere."
+
+/**
+ * How the engine download failed, for the failure counts: the request never
+ * got an answer (offline, blocked), the server answered with an error, the
+ * download broke off partway, or the browser couldn't make room for it. Two
+ * failures on an Android phone in Dec 2026 converted in Firefox minutes later,
+ * on the same phone, and without this nothing told which it was.
+ */
+export type EngineLoadKind = 'network' | `http_${number}` | 'interrupted' | 'memory'
 
 /**
  * The engine (ffmpeg-core) couldn't be fetched: offline, blocked by an
@@ -99,10 +115,18 @@ export const ENGINE_DOWNLOAD_FAILED =
  * message is the browser's, which says nothing about the user's files.
  */
 export class EngineLoadError extends Error {
-  constructor(detail: string) {
+  readonly kind: EngineLoadKind
+
+  constructor(detail: string, kind: EngineLoadKind = 'network') {
     super(`couldn't download the converter: ${detail}`)
     this.name = 'EngineLoadError'
+    this.kind = kind
   }
+}
+
+/** The kind for a download that broke off while being read: a failed allocation is memory. */
+export function interruptedKind(err: unknown): EngineLoadKind {
+  return err instanceof RangeError || OUT_OF_MEMORY_PATTERN.test(extractMessage(err)) ? 'memory' : 'interrupted'
 }
 
 export function isEngineLoadError(err: unknown): boolean {
@@ -135,6 +159,9 @@ export function humanizeFfmpegError(err: unknown, opts: { wholeBook?: boolean } 
   if (OUT_OF_MEMORY_PATTERN.test(raw)) {
     return outOfMemory
   }
+
+  // In place of the browser's own "The source image could not be decoded."
+  if (notedStep(err) === 'cover' && COVER_IMAGE_PATTERN.test(`${errorName(err)}: ${raw}`)) return COVER_UNUSABLE
 
   if (NOT_READABLE_PATTERN.test(raw)) {
     if (inPartStep(err, raw)) return TOO_BIG_FOR_BROWSER
@@ -250,7 +277,12 @@ export function failureDetails(err: unknown): Record<string, string | number> {
     const noted = notedStep(err)
     if (noted) details.step = noted
   }
+  if (err instanceof EngineLoadError) details.engineError = err.kind
   return details
+}
+
+function errorName(err: unknown): string {
+  return err instanceof Error ? err.name : ''
 }
 
 function extractMessage(err: unknown): string {

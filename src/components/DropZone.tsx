@@ -10,7 +10,7 @@ import { decodeCueBytes, parseCue } from '@/lib/audio/cue'
 import { AUDIO_ACCEPT, AUDIO_EXTENSIONS, AUDIO_FORMATS_LABEL, AUDIO_FORMATS_TEXT, isDrmFile, validateFiles } from '@/lib/audio/validate'
 import { fileNameToChapterTitle, stripTrackNumbers } from '@/lib/audio/format'
 import { extractMetadata } from '@/lib/audio/metadata'
-import { IMAGE_ACCEPT, IMAGE_EXTENSIONS, unreadableImageMessage, isDecodableImage } from '@/lib/image/validate'
+import { IMAGE_ACCEPT, IMAGE_EXTENSIONS, isDecodableImage, pickCover } from '@/lib/image/validate'
 import { getFFmpeg } from '@/lib/ffmpeg/client'
 import { probeDurationViaAudioElement } from '@/lib/ffmpeg/probe'
 import type { AudioFile, ExtractedMetadata } from '@/types'
@@ -225,15 +225,17 @@ export default function DropZone() {
           addNotice('Cover already set. Remove it in the Cover image section first.', true)
         } else {
           const best = pickBestCoverImage(imageFiles)
-          if (await isDecodableImage(best)) {
-            coverSetThisDrop = best
-            setCoverFileDrop(best)
+          // Kept in memory, so changing the file on disk later can't break the conversion.
+          const picked = await pickCover(best, `"${best.name}" could not be read as an image and was skipped.`)
+          if (picked.ok) {
+            coverSetThisDrop = picked.cover
+            setCoverFileDrop(picked.cover)
             if (imageFiles.length > 1) {
               const rest = imageFiles.length - 1
               addNotice(`Used "${best.name}" as cover. ${rest} other image${rest > 1 ? 's' : ''} ignored.`)
             }
           } else {
-            addNotice(unreadableImageMessage(best, `"${best.name}" could not be read as an image and was skipped.`), true)
+            addNotice(picked.problem, true)
           }
         }
       }
