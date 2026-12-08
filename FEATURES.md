@@ -194,6 +194,7 @@ What mp3tom4b does today, in present tense. No history, no roadmap — see [CHAN
 - `/about` — how the tool works and why it runs client-side.
 - `/faq` — common questions about M4B, audiobooks, and the conversion process.
 - `/privacy` — privacy policy.
+- `/app/support` and `/app/privacy` — support and privacy policy for the iPhone and iPad app, the addresses App Store Connect asks for. Not linked from the site and kept out of search results (`noindex`, not in the sitemap) until the app is in the App Store.
 - Five SEO sister landing pages with format-specific hero copy and FAQ: `/flac-to-m4b`, `/wav-to-m4b`, `/m4a-to-m4b`, `/ogg-to-m4b`, `/opus-to-m4b`.
 - Every landing page cross-links the other formats (a row of equal buttons) and the M4B tools ("More M4B tools", cards with an icon and a one-line description), from one shared component (`RelatedLinks.tsx`).
 - `/compress-m4b` — landing page for shrinking or building a compact M4B, with the compressor and build tool behind a mode toggle.

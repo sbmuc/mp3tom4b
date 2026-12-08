@@ -6,6 +6,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 
 ---
 
+## [1.25.0] — 2026-12-08
+
+### Added
+- **Support and privacy pages for the coming iPhone and iPad app**, at /app/support and /app/privacy. They aren't linked from the site or shown in search results until the app is in the App Store.
+
+---
+
 ## [1.24.2] — 2026-12-07
 
 ### Fixed
