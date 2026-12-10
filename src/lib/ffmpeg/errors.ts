@@ -28,9 +28,12 @@ const DAMAGED_PATTERN = /couldn't decode most of the input/i
 
 // The browser couldn't read back a Blob (Chrome: "NotReadableError … could
 // not be read"). Seen joining about 3.8 GB of encoded chapters, which the browser
-// could no longer hold; reading a source file it means the file moved. A file
-// that is gone altogether is a NotFoundError ("A requested file or directory
-// could not be found…"): seen splitting a book, 6 minutes in.
+// could no longer hold; reading a source file it means the file changed on disk
+// after it was added. A file that is gone altogether is a NotFoundError ("A
+// requested file or directory could not be found…"): seen splitting a book, 6
+// minutes in. Safari says NotFoundError ("The object can not be found here.")
+// for any change, even a file only saved again or touched: seen three times in
+// three days for one Safari user in Dec 2026, a minute into the encode.
 const NOT_READABLE_PATTERN =
   /NotReadableError|could not be read, typically due to permission problems|NotFoundError|requested file or directory could not be found/i
 // Steps that read the encoded parts kept in the page, not the user's files.
@@ -92,6 +95,15 @@ export const OUT_OF_MEMORY =
  */
 export const OUT_OF_MEMORY_WHOLE_BOOK =
   "Your browser ran out of memory. Close other tabs and programs, or restart the browser, then try again. What this takes grows with the audiobook's length; a lower bitrate hardly changes it."
+
+/**
+ * A source file changed on disk after it was added. The browser holds only a
+ * reference to the file and refuses it once the file is changed, moved or
+ * deleted, even when it is back later, so the file has to be added again; the
+ * converter and the merger skip a file already in the list, so remove it first.
+ */
+export const SOURCE_CHANGED =
+  "the file couldn't be read any more. It was changed, moved or deleted after you added it, for example while it was still downloading, syncing or being copied. Remove it, add it again, and leave the files alone until it's done."
 
 /** The cover image failed to be made into the JPEG that goes into the book. */
 export const COVER_UNUSABLE =
@@ -165,7 +177,7 @@ export function humanizeFfmpegError(err: unknown, opts: { wholeBook?: boolean } 
 
   if (NOT_READABLE_PATTERN.test(raw)) {
     if (inPartStep(err, raw)) return TOO_BIG_FOR_BROWSER
-    return capitalize(`${chapterPrefix(raw)}the file couldn't be read any more. Was it moved, renamed or deleted while converting? Keep the files where they are until it's done.`)
+    return capitalize(`${chapterPrefix(raw)}${SOURCE_CHANGED}`)
   }
 
   if (DAMAGED_PATTERN.test(raw)) return capitalize(`${chapterPrefix(raw)}${DAMAGED_OR_PROTECTED}`)

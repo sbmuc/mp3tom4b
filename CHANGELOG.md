@@ -6,6 +6,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 
 ---
 
+## [1.25.1] — 2026-12-10
+
+### Changed
+- **A clearer message when an audio file changes on disk during a run.** The browser only keeps a reference to each file you add, and stops reading it once the file is changed, moved or deleted, even if it's only saved again or still downloading, syncing or being copied (Safari is stricter here than Chrome). The message used to ask whether the file was moved, renamed or deleted. It now names these causes and says what to do: remove the file, add it again, and leave the files alone until the run is done. Adding it again without removing it first didn't help, because the converter and the merger skip a file that's already in the list.
+
+---
+
 ## [1.25.0] — 2026-12-08
 
 ### Added
