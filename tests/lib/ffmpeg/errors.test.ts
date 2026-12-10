@@ -3,6 +3,7 @@ import {
   ENGINE_STACK,
   OUT_OF_MEMORY,
   OUT_OF_MEMORY_WHOLE_BOOK,
+  SOURCE_CHANGED,
   TOO_BIG_FOR_BROWSER,
   failureDetails,
   failureReason,
@@ -128,8 +129,18 @@ describe('a Blob the browser can no longer read', () => {
 
   it('reading a source file: it was moved or deleted', () => {
     const err = new Error(`reading chapter 3/10: ${chrome}`)
-    expect(humanizeFfmpegError(err)).toMatch(/^Reading chapter 3\/10: the file couldn't be read any more\. Was it moved/)
+    expect(humanizeFfmpegError(err)).toBe(`Reading chapter 3/10: ${SOURCE_CHANGED}`)
     expect(failureReason(err)).toBe('source_moved')
+  })
+
+  it("Safari's error for a source file changed mid-encode: add it again", () => {
+    // WebKit's text when the file was saved again, touched, moved or deleted
+    // after it was added; seen three times for one Safari user in Dec 2026.
+    const err = new Error('encoding chapter 1/2: NotFoundError: The object can not be found here.')
+    expect(humanizeFfmpegError(err)).toBe(`Encoding chapter 1/2: ${SOURCE_CHANGED}`)
+    expect(humanizeFfmpegError(err)).toMatch(/changed, moved or deleted .* Remove it, add it again/)
+    expect(failureReason(err)).toBe('source_moved')
+    expect(failureDetails(err)).toEqual({ errorClass: 'NotFoundError', step: 'encoding' })
   })
 
   it('the merger or compressor joining its parts: the book is too big for the browser', () => {
@@ -157,7 +168,7 @@ describe('a Blob the browser can no longer read', () => {
     const gone = 'NotFoundError: A requested file or directory could not be found at the time an operation was processed.'
     const reading = new Error(gone)
     expect(failureReason(reading)).toBe('source_moved')
-    expect(humanizeFfmpegError(reading)).toMatch(/^The file couldn't be read any more\. Was it moved/)
+    expect(humanizeFfmpegError(reading)).toBe(SOURCE_CHANGED.replace(/^the/, 'The'))
     expect(failureDetails(reading)).toEqual({ errorClass: 'NotFoundError' })
 
     const joining = new Error(`joining chapters: ${gone}`)
