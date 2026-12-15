@@ -18,7 +18,7 @@ import {
 import { trackEvent, trackFailure } from '@/lib/analytics'
 import { compressM4B } from '@/lib/ffmpeg/compress'
 import { ENGINE_DOWNLOAD_FAILED, readFailureMessage } from '@/lib/ffmpeg/errors'
-import { probeM4bInfo, type M4bProbeInfo } from '@/lib/ffmpeg/probeM4b'
+import { probeM4bInfo, UNREADABLE_M4B, type M4bProbeInfo } from '@/lib/ffmpeg/probeM4b'
 import { resetFFmpegAfterFailure, terminateFFmpeg } from '@/lib/ffmpeg/client'
 import { useWakeLock } from '@/lib/hooks/useWakeLock'
 import { useEta } from '@/lib/hooks/useEta'
@@ -139,7 +139,7 @@ export default function M4bCompressor() {
       // A book at about 64 kbps or less starts on a setting that shrinks it.
       setBitrate(defaultCompressBitrate(info.currentBitrateKbps ?? null))
     } catch (err) {
-      setInputError(readFailureMessage(err, 'Could not read that file. It may be incomplete (still downloading or copying?), damaged, or not an M4B.'))
+      setInputError(readFailureMessage(err, UNREADABLE_M4B))
       setFile(null)
     } finally {
       setProbing(false)

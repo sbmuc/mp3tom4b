@@ -83,6 +83,19 @@ describe('keeping the last M4B for a quick update', () => {
     expect(store().lastBuild).toBeNull()
   })
 
+  it('flags files changed on disk as unreadable, and only those', () => {
+    store().markChangedOnDisk(['a.mp3'])
+    const byId = Object.fromEntries(store().files.map((f) => [f.id, f]))
+    expect(byId['a.mp3']).toMatchObject({ unreadable: true, changedOnDisk: true })
+    expect(byId['b.mp3'].unreadable).toBeUndefined()
+    // The list keeps its order; nothing else is let go.
+    expect(store().files.map((f) => f.id)).toEqual(['a.mp3', 'b.mp3'])
+    expect(store().outputBlob).not.toBeNull()
+    const before = store().files
+    store().markChangedOnDisk([])
+    expect(store().files).toBe(before)
+  })
+
   it('keys a build by the files, their order and the bitrate', () => {
     expect(buildKey([{ id: 'a' }, { id: 'b' }], 64)).not.toBe(buildKey([{ id: 'b' }, { id: 'a' }], 64))
     expect(buildKey([{ id: 'a' }], 64)).not.toBe(buildKey([{ id: 'a' }], 96))

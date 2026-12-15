@@ -15,6 +15,7 @@ What mp3tom4b does today, in present tense. No history, no roadmap — see [CHAN
 - Duplicate detection — files with matching size + duration are skipped silently, and the existing matching row briefly flashes to show what matched.
 - Skipped files are always reported by name — non-audio files (`.txt`, `.pdf`, cue sheets) and rejected audio alike, including when a drop contains nothing usable. Hidden files stay silent. Copy-protected books (Audible `.aa`/`.aax`/`.aaxc`, iTunes Store `.m4p`), loose or in a ZIP, are named as DRM-protected; an M4B gets links to the editor, compressor, merger and splitter.
 - Unreadable files are caught on drop: when neither the tags nor the browser can decode a file, the row is flagged and converting is blocked until it's removed.
+- Files that changed on disk are caught before a run: clicking Convert first reads one byte of every file (`unreadableNow` in `src/lib/audio/validate.ts`). A file changed, moved or deleted since it was added can't be read any more, so its row is flagged the same way ("Changed, moved or deleted since you added it — remove it and add it again", `markChangedOnDisk`), focus goes to its remove button, and nothing starts. After a run fails on such a file (`source_moved`), the same check marks which one it was. Chrome notices a moved or deleted file only once it has been read before, which the drop zone always does.
 - Mixed-album warning when dropped files appear to come from different audiobooks based on their `album` tags.
 - Per-file remove button.
 - Drag-to-reorder file list (each file becomes one chapter in list order).
@@ -93,7 +94,7 @@ What mp3tom4b does today, in present tense. No history, no roadmap — see [CHAN
 
 ## Split an M4B (M4B → MP3)
 
-- Available at `/m4b-to-mp3`: drop a finished `.m4b` / `.m4a` and it is probed in-browser for its chapter list.
+- Available at `/m4b-to-mp3`: drop a finished `.m4b` / `.m4a` and it is probed in-browser for its chapter list. A file with no audio ffmpeg can read (empty, cut off mid-download, or not an MP4) is refused right away, as in the compressor (`probeM4bInfo`, `UNREADABLE_M4B`).
 - Each chapter is re-encoded to an MP3 (64 / 96 / 128 kbps), named and numbered by chapter, and the set is bundled into a ZIP for download. Names are cut at about 80 characters, at a word (`safeFileName` in `src/lib/format/fileName.ts`), so the ZIP unzips on every system; the full title stays in the MP3's tags.
 - A file without chapters is exported as a single MP3.
 - Each MP3 is tagged with the chapter title, a track number, and the book's title/author (album/artist).
@@ -101,7 +102,7 @@ What mp3tom4b does today, in present tense. No history, no roadmap — see [CHAN
 
 ## Edit an M4B (chapters, metadata & cover)
 
-- Available at `/edit-m4b-chapters`: drop a finished `.m4b` / `.m4a` and it is probed in-browser for its chapters, tags, duration, and cover.
+- Available at `/edit-m4b-chapters`: drop a finished `.m4b` / `.m4a` and it is probed in-browser for its chapters, tags, duration, and cover. A file with no audio ffmpeg can read (empty, cut off mid-download, or not an MP4) is refused right away, as in the compressor, instead of showing as a book with one chapter that fails only on saving (`probeM4bInfo`, `UNREADABLE_M4B`).
 - Edit the chapter list — rename, add, remove, or re-time chapters; the list re-orders itself by start time as you edit, and the first chapter is pinned to `0:00:00`.
 - Add chapters to a file that has none, building the marker list from scratch.
 - Live validation: chapter start times must increase and stay within the book length; Save is disabled with an inline reason until the list is valid.

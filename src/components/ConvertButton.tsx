@@ -3,12 +3,22 @@
 import { useRef } from 'react'
 import { Loader2, Wand2, X } from 'lucide-react'
 import { trackEvent, trackFailure } from '@/lib/analytics'
+import { unreadableNow } from '@/lib/audio/validate'
 import { resetFFmpegAfterFailure } from '@/lib/ffmpeg/client'
 import { convertToM4B } from '@/lib/ffmpeg/convert'
 import { editM4B } from '@/lib/ffmpeg/editM4b'
+import { failureReason } from '@/lib/ffmpeg/errors'
 import { isValidYear } from '@/lib/audio/year'
 import { buildKey, useConversionStore, type LastBuild } from '@/lib/store/conversionStore'
 import { isWorking } from '@/lib/progress'
+
+/** Bring the first row that can't be read into view, with focus on its remove button. */
+function focusUnreadableRow() {
+  // The drop zone sits at the top of the page, so the row could be out of view.
+  const row = document.querySelector<HTMLElement>('[data-unreadable]')
+  row?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+  row?.querySelector<HTMLElement>('[data-remove-file]')?.focus({ preventScroll: true })
+}
 
 export default function ConvertButton() {
   const files = useConversionStore((s) => s.files)
@@ -23,10 +33,27 @@ export default function ConvertButton() {
   const lastBuild = useConversionStore((s) => s.lastBuild)
   const setLastBuild = useConversionStore((s) => s.setLastBuild)
   const setShortChapters = useConversionStore((s) => s.setShortChapters)
+  const markChangedOnDisk = useConversionStore((s) => s.markChangedOnDisk)
 
   // Tracks whether the current conversion was explicitly cancelled so we can
   // suppress the error state that bubbles up after workers are terminated.
   const cancelledRef = useRef(false)
+  // Set while the files are checked before a run, so a second click can't start another.
+  const startingRef = useRef(false)
+
+  /**
+   * Flag the files that were changed, moved or deleted on disk since they were
+   * added. True when there were any: the rows say so, and converting waits
+   * until they're removed.
+   */
+  const flagChangedFiles = async (): Promise<boolean> => {
+    const gone = await unreadableNow(files)
+    if (gone.length === 0) return false
+    markChangedOnDisk(gone)
+    // After React has drawn the flagged rows.
+    requestAnimationFrame(focusUnreadableRow)
+    return true
+  }
 
   const titleOk = metadata.title.trim().length > 0
   const authorOk = metadata.author.trim().length > 0
@@ -89,7 +116,7 @@ export default function ConvertButton() {
   }
 
   const handleClick = async () => {
-    if (isRunning) return
+    if (isRunning || startingRef.current) return
     if (invalid) {
       // Reveal hidden form errors and move focus to the first missing field
       // so screen-reader users get an immediate, clear signal.
@@ -99,11 +126,8 @@ export default function ConvertButton() {
         zone?.scrollIntoView({ behavior: 'smooth', block: 'center' })
         zone?.focus({ preventScroll: true })
       } else if (!readableOk) {
-        // The row says what's wrong and its remove button fixes it. The drop
-        // zone sits at the top of the page, so the row could stay out of view.
-        const row = document.querySelector<HTMLElement>('[data-unreadable]')
-        row?.scrollIntoView({ behavior: 'smooth', block: 'center' })
-        row?.querySelector<HTMLElement>('[data-remove-file]')?.focus({ preventScroll: true })
+        // The row says what's wrong and its remove button fixes it.
+        focusUnreadableRow()
       } else if (!titleOk) {
         document.getElementById('md-title')?.focus()
       } else if (!authorOk) {
@@ -112,6 +136,21 @@ export default function ConvertButton() {
         document.getElementById('md-year')?.focus()
       }
       return
+    }
+
+    // A file changed, moved or deleted on disk since it was added would fail
+    // the run partway; found now, its row says so and nothing starts. (An
+    // update works on the last M4B, not on these files.)
+    if (!(canUpdate && lastBuild)) {
+      startingRef.current = true
+      try {
+        if (await flagChangedFiles()) {
+          setSubmitAttempted(true)
+          return
+        }
+      } finally {
+        startingRef.current = false
+      }
     }
 
     cancelledRef.current = false
@@ -172,6 +211,8 @@ export default function ConvertButton() {
       if (!cancelledRef.current) {
         trackFailure('convert', err, { ...shape, elapsedSec: Math.round((Date.now() - startedAt) / 1000) })
         resetFFmpegAfterFailure()
+        // Show which file it was, next to the message that says to add it again.
+        if (failureReason(err) === 'source_moved') await flagChangedFiles()
       }
     }
   }

@@ -30,6 +30,12 @@ export interface AudioFile {
    * converting is blocked until it's removed.
    */
   unreadable?: boolean
+  /**
+   * Set with `unreadable` when the file was read fine at drop time but not
+   * when converting started or failed: it was changed, moved or deleted on
+   * disk since, so adding it again fixes it.
+   */
+  changedOnDisk?: boolean
 }
 
 export interface ConversionMetadata {

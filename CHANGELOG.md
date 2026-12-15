@@ -6,6 +6,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 
 ---
 
+## [1.25.2] — 2026-12-15
+
+### Fixed
+- **The editor and M4B to MP3 refuse a file they can't read as soon as you add it.** An empty or broken M4B showed as a book with one chapter, so you could spend a long time on the chapters before saving failed with "ffmpeg couldn't read the input". They now say at once that the file can't be read and may be incomplete (still downloading or copying?), damaged, or not an M4B, as the compressor and the merger already did.
+- **The converter checks your files before it starts.** A file that was changed, moved or deleted after you added it can't be read any more, and the conversion used to fail on it partway, after minutes of encoding. When you click Convert, each file is checked first. Such a file is marked in the list ("Changed, moved or deleted since you added it — remove it and add it again"), and nothing starts until it's removed. When a conversion does fail on such a file, it's marked the same way, so you see which one it was.
+
+---
+
 ## [1.25.1] — 2026-12-10
 
 ### Changed
