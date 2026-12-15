@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { MAX_TOTAL_BYTES, audioFormatOf, extensionOf, isAudioFile, isDrmFile, validateFiles } from '@/lib/audio/validate'
+import { MAX_TOTAL_BYTES, audioFormatOf, extensionOf, isAudioFile, isDrmFile, unreadableNow, validateFiles } from '@/lib/audio/validate'
 
 function makeFile(name: string, type: string): File {
   return new File([new Uint8Array(0)], name, { type })
@@ -81,6 +81,34 @@ describe('the formats the engine decodes', () => {
   it('reads the extension in lower case, empty without one', () => {
     expect(extensionOf('Chapter 1.MP3')).toBe('.mp3')
     expect(extensionOf('README')).toBe('')
+  })
+})
+
+describe('unreadableNow', () => {
+  // How a browser answers a read of a file changed, moved or deleted since it was picked.
+  const gone = (name: string, error: string) => {
+    const file = new File([new Uint8Array([1, 2, 3])], name)
+    file.slice = () => ({ arrayBuffer: () => Promise.reject(new DOMException('gone', error)) }) as unknown as Blob
+    return file
+  }
+
+  it('gives the ids of the files that can no longer be read, in list order', async () => {
+    const files = [
+      { id: 'a', file: new File([new Uint8Array([1])], 'a.mp3') },
+      { id: 'b', file: gone('b.mp3', 'NotFoundError') },
+      { id: 'c', file: new File([new Uint8Array([1])], 'c.mp3') },
+      { id: 'd', file: gone('d.mp3', 'NotReadableError') },
+    ]
+    expect(await unreadableNow(files)).toEqual(['b', 'd'])
+  })
+
+  it('reads just one byte of each', async () => {
+    const asked: [number | undefined, number | undefined][] = []
+    const file = new File([new Uint8Array(1000)], 'big.mp3')
+    const slice = file.slice.bind(file)
+    file.slice = (start?: number, end?: number) => (asked.push([start, end]), slice(start, end))
+    expect(await unreadableNow([{ id: 'x', file }])).toEqual([])
+    expect(asked).toEqual([[0, 1]])
   })
 })
 

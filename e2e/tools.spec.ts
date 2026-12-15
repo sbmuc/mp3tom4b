@@ -84,6 +84,28 @@ test('converter: a cover deleted from the disk after it was dropped still goes i
   await expect(page.getByText('Your audiobook is ready')).toBeVisible()
 })
 
+test('converter: a file deleted from the disk after it was added is marked before converting starts', async ({ page }) => {
+  // A visitor whose book was moved added it again without removing the old
+  // row, and the run failed on that row after 12 minutes. Each file is now
+  // checked when Convert is clicked.
+  const doomed = fixture('chapter-to-delete.mp3')
+  copyFileSync(fixture('chapter-2.mp3'), doomed)
+  await page.goto('/')
+  await page.getByLabel('Choose audio files and a cover image').setInputFiles([fixture('chapter-1.mp3'), doomed])
+  await expect(page.getByText(/^2 files ·/)).toBeVisible()
+  unlinkSync(doomed)
+  const convert = page.getByRole('button', { name: 'Convert to M4B' })
+  await convert.click()
+  await expect(page.getByText('Changed, moved or deleted since you added it — remove it and add it again')).toBeVisible()
+  await expect(page.locator('[data-unreadable]')).toHaveCount(1)
+  await expect(page.locator('[data-unreadable] [data-remove-file]')).toBeFocused()
+  // Nothing started; without that row the rest converts.
+  await expect(page.getByText('Your audiobook is ready')).toHaveCount(0)
+  await page.locator('[data-unreadable] [data-remove-file]').click()
+  await convert.click()
+  await expect(page.getByText('Your audiobook is ready')).toBeVisible()
+})
+
 test('converter: the result opens in the editor', async ({ page }) => {
   await page.goto('/')
   await page.getByLabel('Choose audio files and a cover image').setInputFiles([fixture('chapter-1.mp3'), fixture('chapter-2.mp3')])
@@ -203,6 +225,23 @@ test('editor: a renamed chapter is saved', async ({ page }) => {
   await expect(page.getByText('Your edited audiobook is ready')).toBeVisible()
   await page.getByText('Preview: listen and check the chapters').click()
   await expect(page.getByText('Opening').last()).toBeVisible()
+})
+
+test('editor and M4B to MP3: an empty M4B is refused when it is added, not when saving', async ({ page }) => {
+  // A visitor pasted 36 chapters into an empty file the editor had taken, and
+  // after half an hour saving failed with "ffmpeg couldn't read the input".
+  const empty = { name: 'empty.m4b', mimeType: 'audio/mp4', buffer: Buffer.alloc(0) }
+  const refused = 'Could not read that file. It may be incomplete (still downloading or copying?), damaged, or not an M4B.'
+
+  await page.goto('/edit-m4b-chapters')
+  await page.getByLabel('Choose an M4B to edit').setInputFiles(empty)
+  await expect(page.getByRole('alert').filter({ hasText: refused })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Save M4B' })).toHaveCount(0)
+
+  await page.goto('/m4b-to-mp3')
+  await page.getByLabel('Choose an M4B to split into MP3s').setInputFiles(empty)
+  await expect(page.getByRole('alert').filter({ hasText: refused })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Split to MP3' })).toHaveCount(0)
 })
 
 test('merge: two books become one with all their chapters', async ({ page }) => {

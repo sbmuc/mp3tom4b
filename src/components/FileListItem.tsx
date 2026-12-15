@@ -15,6 +15,9 @@ interface Props {
 
 const CHAPTER_INPUT_ATTR = 'data-chapter-input'
 
+/** A row whose file was read at drop time but not any more (`changedOnDisk`). */
+const CHANGED_ON_DISK = 'Changed, moved or deleted since you added it — remove it and add it again'
+
 function focusChapterInput(targetIndex: number): boolean {
   const el = document.querySelector<HTMLInputElement>(
     `[${CHAPTER_INPUT_ATTR}="${targetIndex}"]`
@@ -99,8 +102,11 @@ export default function FileListItem({ file, index }: Props) {
           />
         </div>
         {file.unreadable ? (
-          <p className="truncate px-2 pt-0.5 text-[11px] leading-tight text-rose-600 dark:text-rose-400">
-            Could not read this file — remove it to convert
+          <p
+            className="truncate px-2 pt-0.5 text-[11px] leading-tight text-rose-600 dark:text-rose-400"
+            title={file.changedOnDisk ? CHANGED_ON_DISK : undefined}
+          >
+            {file.changedOnDisk ? CHANGED_ON_DISK : 'Could not read this file — remove it to convert'}
           </p>
         ) : (
           // On a phone the duration sits here instead of in its own column,

@@ -74,6 +74,30 @@ export function isDrmFile(name: string): boolean {
   return DRM_EXTENSIONS.has(extensionOf(name))
 }
 
+/**
+ * The ids of the files the browser can't read any more. A picked or dropped
+ * File is only a reference to the file on disk: once that file is changed,
+ * moved or deleted, every read fails (Chrome: NotReadableError or
+ * NotFoundError; Safari: NotFoundError, even for a file only saved again), and
+ * keeps failing when the file is back. One byte of each tells. Chrome notices
+ * a moved or deleted file only once it has been read before, which the drop
+ * zone always does. In Dec 2026 a visitor added a moved book again without
+ * removing the old row, and the next run failed on it after 12 minutes.
+ */
+export async function unreadableNow(files: readonly { id: string; file: File }[]): Promise<string[]> {
+  const readable = await Promise.all(
+    files.map(async ({ file }) => {
+      try {
+        await file.slice(0, 1).arrayBuffer()
+        return true
+      } catch {
+        return false
+      }
+    }),
+  )
+  return files.filter((_, i) => !readable[i]).map((f) => f.id)
+}
+
 export function validateFiles(files: File[]): { valid: File[]; rejected: File[] } {
   const valid: File[] = []
   const rejected: File[] = []

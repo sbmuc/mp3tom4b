@@ -66,6 +66,8 @@ interface ConversionStore {
   files: AudioFile[]
   addFiles: (files: AudioFile[]) => void
   removeFile: (id: string) => void
+  /** Flag files changed, moved or deleted on disk since they were added (unreadableNow). */
+  markChangedOnDisk: (ids: string[]) => void
   reorderFiles: (activeId: string, overId: string) => void
   sortDirection: SortDirection
   /** Set the sort direction. 'asc' or 'desc' immediately re-sort the list. */
@@ -163,6 +165,12 @@ export const useConversionStore = create<ConversionStore>((set) => ({
       const files = state.files.filter((f) => f.id !== id)
       // A cue sheet belongs to the file it came with; with no files left it goes too.
       return { files, outputBlob: null, lastBuild: null, cue: files.length > 0 ? state.cue : null }
+    }),
+  markChangedOnDisk: (ids) =>
+    set((state) => {
+      if (ids.length === 0) return {}
+      const gone = new Set(ids)
+      return { files: state.files.map((f) => (gone.has(f.id) ? { ...f, unreadable: true, changedOnDisk: true } : f)) }
     }),
   reorderFiles: (activeId, overId) =>
     set((state) => {

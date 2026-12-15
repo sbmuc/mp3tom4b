@@ -19,6 +19,7 @@ import { trackEvent, trackFailure } from '@/lib/analytics'
 import { splitM4B, type SplitResult } from '@/lib/ffmpeg/split'
 import { ENGINE_DOWNLOAD_FAILED, readFailureMessage } from '@/lib/ffmpeg/errors'
 import { probeChapters, type Chapter } from '@/lib/ffmpeg/splitChapters'
+import { probeM4bInfo, UNREADABLE_M4B } from '@/lib/ffmpeg/probeM4b'
 import { resetFFmpegAfterFailure, terminateFFmpeg } from '@/lib/ffmpeg/client'
 import { useWakeLock } from '@/lib/hooks/useWakeLock'
 import { useEta } from '@/lib/hooks/useEta'
@@ -103,11 +104,12 @@ export default function M4bSplitter() {
     setProbing(true)
 
     try {
-      const [chaps, meta] = await Promise.all([probeChapters(candidate), extractMetadata(candidate)])
+      // probeM4bInfo throws for a file without audio it can read, as the compressor's does.
+      const [chaps, meta] = await Promise.all([probeChapters(candidate), extractMetadata(candidate), probeM4bInfo(candidate)])
       setChapters(chaps)
       setTags({ album: meta.title, artist: meta.author })
     } catch (err) {
-      setInputError(readFailureMessage(err, 'Could not read that file. It may be corrupt or not a valid M4B.'))
+      setInputError(readFailureMessage(err, UNREADABLE_M4B))
       setFile(null)
     } finally {
       setProbing(false)

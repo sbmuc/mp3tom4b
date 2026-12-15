@@ -9,6 +9,15 @@ const PROBE_DIR = '/mnt_probe_m4b'
 /** probeM4bInfo's error for a file with no audio ffmpeg can read. */
 export const NO_AUDIO_FOUND = 'no audio found in the file'
 
+/**
+ * What the tools that take one M4B say when it can't be read on drop. The
+ * editor and the splitter used to take such a file (an empty one shows as a
+ * book with one chapter) and fail only on saving: in Dec 2026 a visitor typed
+ * and pasted 36 chapters for half an hour before "ffmpeg couldn't read the
+ * input (exit code 1)".
+ */
+export const UNREADABLE_M4B = 'Could not read that file. It may be incomplete (still downloading or copying?), damaged, or not an M4B.'
+
 export interface AudioStreamInfo {
   /** Codec name, lower-cased (e.g. "aac"), or null if not found. */
   codec: string | null
