@@ -13,7 +13,7 @@ import {
   remapThroughSegments,
 } from './concatPlan'
 import { OWN_COVER_ARGS } from './cover'
-import { humanizeFfmpegError, noteFailureStep, type FailureStep } from './errors'
+import { humanizeFfmpegError, noteFailureStep, SOURCE_CHANGED_ADD_AGAIN, type FailureStep } from './errors'
 import { buildEditMetadata, readOtherTags, type EditChapter } from './editM4b'
 import { mountBlobs, ownedBytes, takeBlob, unmount } from './files'
 import { parseM4bProbe } from './probeM4b'
@@ -283,7 +283,7 @@ export async function detectSilenceChapters(
   } catch (err) {
     // Without this a failed scan (a mount error) left the bar where it was.
     console.error('mp3tom4b silence scan failed:', err)
-    emit({ status: 'error', percent: 0, label: humanizeFfmpegError(err) })
+    emit({ status: 'error', percent: 0, label: humanizeFfmpegError(err, { sourceChanged: SOURCE_CHANGED_ADD_AGAIN }) })
     throw err
   }
   emit({ status: 'done', percent: 100, label: 'Done.' })
@@ -573,7 +573,7 @@ export async function chapterizeFile(opts: ChapterizeOptions): Promise<Blob> {
   } catch (err) {
     const failure = noteFailureStep(err, step)
     console.error('mp3tom4b chapterize failed:', failure)
-    emit({ status: 'error', percent: 0, label: humanizeFfmpegError(failure, { wholeBook: true }) })
+    emit({ status: 'error', percent: 0, label: humanizeFfmpegError(failure, { wholeBook: true, sourceChanged: SOURCE_CHANGED_ADD_AGAIN }) })
     throw failure
   } finally {
     await unmount(ffmpeg, INPUT_DIR)

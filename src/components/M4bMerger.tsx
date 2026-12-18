@@ -38,10 +38,13 @@ import {
 import { trackEvent, trackFailure } from '@/lib/analytics'
 import {
   analyzeCompatibility,
+  estimateMergedBytes,
   mergeM4B,
+  mergeTooBigAdvice,
   type MergeChapterMode,
   type MergeCoverMode,
 } from '@/lib/ffmpeg/mergeM4b'
+import { LIKELY_TOO_LONG_SEC } from '@/lib/audio/bitrate'
 import { probeChapters, type Chapter } from '@/lib/ffmpeg/splitChapters'
 import { probeM4bInfo } from '@/lib/ffmpeg/probeM4b'
 import { SORT_INSTRUCTIONS, sortAnnouncements } from '@/lib/a11y/sortAnnouncements'
@@ -64,6 +67,7 @@ import ToolError from '@/components/ToolError'
 import DropPrompt from '@/components/DropPrompt'
 import EditResultButton from '@/components/EditResultButton'
 import TooLongWarning from '@/components/TooLongWarning'
+import TooBigWarning from '@/components/TooBigWarning'
 
 const ACCEPTED_EXTENSIONS = ['.m4b', '.m4a']
 const GENRES: Genre[] = ['Audiobook', 'Podcast', 'Lecture', 'Other']
@@ -457,6 +461,9 @@ export default function M4bMerger() {
     readyRows.map((r) => ({ codec: r.codec, sampleRate: r.sampleRate, channelLayout: r.channelLayout })),
   )
   const reencode = readyRows.length >= 2 && !compat.canCopy
+  const inputBytes = readyRows.reduce((sum, r) => sum + r.file.size, 0)
+  const mergedBytes = estimateMergedBytes({ reencode, inputBytes, totalDurationMs, bitrate })
+  const tooBigAdvice = mergeTooBigAdvice(reencode, totalDurationMs)
   const yearOk = isValidYear(metadata.year)
 
   let invalidReason: string | null = null
@@ -478,7 +485,7 @@ export default function M4bMerger() {
       chapterMode,
       reencode,
       audioDurationSec: Math.round(totalDurationMs / 1000),
-      inputMb: Math.round((readyRows.reduce((sum, r) => sum + r.file.size, 0) / (1024 * 1024)) * 10) / 10,
+      inputMb: Math.round((inputBytes / (1024 * 1024)) * 10) / 10,
     }
     try {
       const blob = await mergeM4B({
@@ -625,6 +632,10 @@ export default function M4bMerger() {
               one continuous timeline.
             </p>
             <TooLongWarning durationSec={totalDurationMs / 1000} advice="Merge fewer books into one." />
+            {/* One warning: past the length limit, a smaller file wouldn't help. */}
+            {!(totalDurationMs / 1000 > LIKELY_TOO_LONG_SEC) && (
+              <TooBigWarning bytes={mergedBytes} advice={tooBigAdvice} />
+            )}
           </section>
 
           {/* Re-encode notice */}

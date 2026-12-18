@@ -24,7 +24,15 @@ import {
 import { trackEvent, trackFailure } from '@/lib/analytics'
 import { takeChapterizerHandoff } from '@/lib/handoff'
 import { decodeCueBytes, isCueFile, parseCue, type CueChapter } from '@/lib/audio/cue'
-import { AUDIO_ACCEPT, AUDIO_EXTENSIONS, AUDIO_FORMATS_LABEL, AUDIO_FORMATS_TEXT, audioFormatOf } from '@/lib/audio/validate'
+import {
+  AUDIO_ACCEPT,
+  AUDIO_EXTENSIONS,
+  AUDIO_FORMATS_LABEL,
+  AUDIO_FORMATS_TEXT,
+  audioFormatOf,
+  unreadableNow,
+} from '@/lib/audio/validate'
+import { isEngineLoadError, readFailureMessage, SOURCE_CHANGED_ADD_AGAIN } from '@/lib/ffmpeg/errors'
 import { lowSourceKbps, suggestBitrate } from '@/lib/audio/bitrate'
 import {
   chapterizeFile,
@@ -34,7 +42,7 @@ import {
   proposeEqualChapters,
   type ChapterizeCoverMode,
 } from '@/lib/ffmpeg/chapterize'
-import { probeDurationMs } from '@/lib/ffmpeg/probe'
+import { probeDurationMs, UNREADABLE_AUDIO } from '@/lib/ffmpeg/probe'
 import { getFFmpeg, resetFFmpegAfterFailure, terminateFFmpeg } from '@/lib/ffmpeg/client'
 import { useWakeLock } from '@/lib/hooks/useWakeLock'
 import { useEta } from '@/lib/hooks/useEta'
@@ -61,6 +69,8 @@ const ACCEPTED_EXTENSIONS = [...AUDIO_EXTENSIONS, '.m4b']
 const GENRES: Genre[] = ['Audiobook', 'Podcast', 'Lecture', 'Other']
 const BITRATES: Bitrate[] = [32, 48, 64, 96, 128]
 const idleProgress: ConversionProgress = { status: 'idle', percent: 0, label: '' }
+// Said when the file can't be read any more as Create is clicked.
+const FILE_CHANGED = SOURCE_CHANGED_ADD_AGAIN.charAt(0).toUpperCase() + SOURCE_CHANGED_ADD_AGAIN.slice(1)
 
 interface Row {
   id: string
@@ -179,6 +189,14 @@ export default function FileChapterizer() {
   const [playedSec, setPlayedSec] = useState(0)
 
   const cancelledRef = useRef(false)
+  // Set from the click until the run is over, so a double click can't start a
+  // second run before the first has redrawn the button (two failures in the
+  // same second were seen in Dec 2026).
+  const startingRef = useRef(false)
+  // The file in use and its length, for onDrop (made once, so it can't read
+  // state): the same file added again keeps what was set for it.
+  const loadedRef = useRef<{ name: string; durationMs: number } | null>(null)
+  const [addedAgain, setAddedAgain] = useState(false)
   const isBusy = isWorking(progress.status)
   // The silence scan reports as 'probing'; everything else busy is the conversion.
   const isDetecting = progress.status === 'probing'
@@ -272,6 +290,8 @@ export default function FileChapterizer() {
 
   const handleReset = () => {
     setFile(null)
+    loadedRef.current = null
+    setAddedAgain(false)
     setRows([])
     setMetadata({ ...EMPTY_METADATA })
     setDurationMs(0)
@@ -307,29 +327,53 @@ export default function FileChapterizer() {
     setInputError(null)
     setProgress(idleProgress)
     setResultBlob(null)
-    setEqualNote(null)
-    setSilenceNote(null)
-    setCoverMode('keep')
-    setReplaceFile(null)
-    setCoverError(null)
-    setUnreadableCover(false)
-    setFile(candidate)
     setProbing(true)
     // Warm the ffmpeg core so its one-time download (about 10 MB) overlaps with the
     // user setting up chapters, instead of stalling the first conversion.
     void getFFmpeg().catch(() => {})
 
+    // Whether the new file has replaced what was there: a failure before that
+    // leaves the file and chapters there were.
+    let taken = false
     try {
+      // Nothing to probe (and the browser's player logs an error trying).
+      if (candidate.size === 0) throw new Error(UNREADABLE_AUDIO)
       const meta = await extractMetadata(candidate)
       let dur = meta.durationMs ?? 0
       if (!dur) {
         try {
           dur = await probeDurationMs(candidate, `chapterize_probe_${Date.now()}`)
-        } catch {
+        } catch (err) {
+          if (isEngineLoadError(err)) throw err
           dur = 0
         }
       }
+      // Without a length the chapters can't be placed: said now, not at Create.
+      if (!(dur > 0)) throw new Error(UNREADABLE_AUDIO)
+
+      // The same file added again (same name and length), as the message
+      // after "changed, moved or deleted" asks: it takes the place of the one
+      // that can't be read, and the chapters, details and cover set stay.
+      const loaded = loadedRef.current
+      if (!cueFile && loaded && loaded.name === candidate.name && Math.abs(loaded.durationMs - dur) < 1000) {
+        setFile(candidate)
+        setDurationMs(dur)
+        loadedRef.current = { name: candidate.name, durationMs: dur }
+        setAddedAgain(true)
+        return
+      }
+
+      taken = true
+      setAddedAgain(false)
+      setEqualNote(null)
+      setSilenceNote(null)
+      setCoverMode('keep')
+      setReplaceFile(null)
+      setCoverError(null)
+      setUnreadableCover(false)
+      setFile(candidate)
       setDurationMs(dur)
+      loadedRef.current = { name: candidate.name, durationMs: dur }
       setRows([{ id: crypto.randomUUID(), timeStr: '0:00:00', title: 'Chapter 1' }])
 
       // A book that has chapters keeps them as the starting point; a cue sheet
@@ -393,9 +437,12 @@ export default function FileChapterizer() {
       const low = lowSourceKbps([meta])
       setLowSource(low)
       setBitrate(low != null ? suggestBitrate({ files: [meta], genre: 'Audiobook' }) : 64)
-    } catch {
-      setInputError('Could not read that file. It may be corrupt or an unsupported codec.')
-      setFile(null)
+    } catch (err) {
+      setInputError(readFailureMessage(err, UNREADABLE_AUDIO))
+      if (taken) {
+        setFile(null)
+        loadedRef.current = null
+      }
     } finally {
       setProbing(false)
     }
@@ -556,7 +603,23 @@ export default function FileChapterizer() {
   const canConvert = invalidReason === null
 
   const handleConvert = async () => {
-    if (!file || !canConvert || isBusy) return
+    if (!file || !canConvert || isBusy || startingRef.current) return
+    startingRef.current = true
+    try {
+      // A file changed, moved or deleted on disk since it was added would fail
+      // at once; found now, nothing starts and the message says what to do.
+      if ((await unreadableNow([{ id: 'file', file }])).length > 0) {
+        setProgress({ status: 'error', percent: 0, label: FILE_CHANGED })
+        return
+      }
+      setAddedAgain(false)
+      await convert(file)
+    } finally {
+      startingRef.current = false
+    }
+  }
+
+  const convert = async (file: File) => {
     cancelledRef.current = false
     setResultBlob(null)
     const startedAt = Date.now()
@@ -686,6 +749,11 @@ export default function FileChapterizer() {
                 {formatBytes(file.size)}
                 {durationMs > 0 && ` · ${formatTimecode(durationMs)}`}
               </p>
+              {addedAgain && (
+                <p role="status" className="mt-1 text-xs text-emerald-700 dark:text-emerald-400">
+                  Added again. The chapters and details you set are kept.
+                </p>
+              )}
             </div>
             <button
               type="button"

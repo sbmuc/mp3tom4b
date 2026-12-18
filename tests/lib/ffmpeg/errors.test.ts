@@ -4,12 +4,44 @@ import {
   OUT_OF_MEMORY,
   OUT_OF_MEMORY_WHOLE_BOOK,
   SOURCE_CHANGED,
+  SOURCE_CHANGED_ADD_AGAIN,
   TOO_BIG_FOR_BROWSER,
   failureDetails,
   failureReason,
   humanizeFfmpegError,
   noteFailureStep,
+  tooBigToHold,
 } from '@/lib/ffmpeg/errors'
+
+describe('a finished book too big for the browser to hold', () => {
+  // The Dec 2026 failure: 9 parts merged into 72 hours of 2.3 GB in Firefox
+  // failed reading the result after 73 s, and the visitor read only the
+  // browser's "TypeError: …".
+  const GB = 1024 * 1024 * 1024
+  const advice = 'Merge fewer books into one.'
+  const typeError = 'TypeError: cannot transfer the buffer'
+
+  it('says it is too big when reading out a book above 2 GB fails, whatever the words', () => {
+    const err = noteFailureStep(typeError, 'reading_output')
+    expect(humanizeFfmpegError(err, { wholeBook: true, tooBig: { bytes: 2.3 * GB, advice } })).toBe(
+      'At about 2.3 GB this audiobook is too big for your browser to hold in one piece. Merge fewer books into one.',
+    )
+    // Out of memory there is the size too.
+    const oom = noteFailureStep('RangeError: Array buffer allocation failed', 'reading_output')
+    expect(humanizeFfmpegError(oom, { wholeBook: true, tooBig: { bytes: 2.3 * GB, advice } })).toBe(tooBigToHold(2.3 * GB, advice))
+    // The count keeps the browser's class and the step.
+    expect(failureReason(err)).toBe('other')
+    expect(failureDetails(err)).toEqual({ errorClass: 'TypeError', step: 'reading_output' })
+  })
+
+  it('leaves other failures, and smaller books, as they were', () => {
+    const small = noteFailureStep(typeError, 'reading_output')
+    expect(humanizeFfmpegError(small, { wholeBook: true, tooBig: { bytes: 1.9 * GB, advice } })).toBe(typeError)
+    const copying = noteFailureStep(typeError, 'copying')
+    expect(humanizeFfmpegError(copying, { wholeBook: true, tooBig: { bytes: 2.3 * GB, advice } })).toBe(typeError)
+    expect(humanizeFfmpegError(noteFailureStep(typeError, 'reading_output'), { wholeBook: true })).toBe(typeError)
+  })
+})
 
 describe('humanizeFfmpegError', () => {
   it('explains running out of memory, however the browser reports it', () => {
@@ -161,6 +193,20 @@ describe('a Blob the browser can no longer read', () => {
     expect(humanizeFfmpegError(joining)).toBe(TOO_BIG_FOR_BROWSER)
     expect(failureReason(joining)).toBe('browser_storage')
     expect(failureReason(noteFailureStep(chrome, 'reading'))).toBe('source_moved')
+  })
+
+  it('Add chapters says to add the same file again, which keeps its chapters', () => {
+    // Its "Remove file" starts over: a visitor with 51 pasted chapter times
+    // clicked Create six times instead (Dec 2026, Chrome on Windows).
+    const err = noteFailureStep(chrome, 'splitting')
+    const text = humanizeFfmpegError(err, { wholeBook: true, sourceChanged: SOURCE_CHANGED_ADD_AGAIN })
+    expect(text).toBe(SOURCE_CHANGED_ADD_AGAIN.replace(/^the/, 'The'))
+    expect(text).toMatch(/Add the same file again: the chapters and details you set stay/)
+    expect(text).not.toMatch(/Remove it/)
+    expect(failureReason(err)).toBe('source_moved')
+    // Joining its own parts is still the size, not the file.
+    const joining = noteFailureStep(chrome, 'joining')
+    expect(humanizeFfmpegError(joining, { sourceChanged: SOURCE_CHANGED_ADD_AGAIN })).toBe(TOO_BIG_FOR_BROWSER)
   })
 
   it('a file that is gone altogether (NotFoundError) is read the same way', () => {
