@@ -9,6 +9,15 @@ const DURATION_RE = /Duration:\s*(\d+):(\d{2}):(\d{2})\.(\d{1,2})/
 const PROBE_DIR = '/mnt_probe'
 
 /**
+ * What Add chapters says when it can't tell how long a dropped file is. It
+ * used to take such a file (empty, broken, or not audio) and fail only at
+ * Create: in Dec 2026 a visitor pasted 36 chapter times into an empty file
+ * first.
+ */
+export const UNREADABLE_AUDIO =
+  'Could not read that file. It may be incomplete (still downloading or copying?), damaged, or not an audio file.'
+
+/**
  * Decode just enough of the file to read its duration via the browser's
  * native HTMLAudioElement. Reliable for any format the browser can play
  * (mp3, m4a, wav, ogg, opus and on most browsers flac).

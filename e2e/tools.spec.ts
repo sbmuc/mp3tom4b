@@ -329,6 +329,60 @@ test('add chapters: a cover in the file that cannot be read is left out, not fai
   await expect(page.getByText('Your chaptered audiobook is ready')).toBeVisible()
 })
 
+test('add chapters: an empty file is refused when it is added, not at Create', async ({ page }) => {
+  // A visitor pasted 36 chapter times into an empty file before Create said
+  // it couldn't tell how long the file was (Dec 2026).
+  const refused = 'Could not read that file. It may be incomplete (still downloading or copying?), damaged, or not an audio file.'
+  await page.goto('/add-chapters-to-mp3')
+  const pick = page.getByLabel('Choose an audio file to add chapters to')
+  await pick.setInputFiles({ name: 'empty.mp3', mimeType: 'audio/mpeg', buffer: Buffer.alloc(0) })
+  await expect(page.getByRole('alert').filter({ hasText: refused })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Create chaptered M4B' })).toHaveCount(0)
+  // A file already there stays when the next one can't be read.
+  await pick.setInputFiles(fixture('pauses.mp3'))
+  await expect(page.getByLabel('Chapter title')).toHaveCount(1)
+  await pick.setInputFiles({ name: 'noise.mp3', mimeType: 'audio/mpeg', buffer: Buffer.alloc(20000, 7) })
+  await expect(page.getByRole('alert').filter({ hasText: refused })).toBeVisible()
+  await expect(page.getByText('pauses.mp3', { exact: true })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Create chaptered M4B' })).toBeVisible()
+})
+
+test('add chapters: a file deleted after it was added is caught at Create, and adding it again keeps the chapters', async ({ page }) => {
+  // A visitor with 51 pasted chapter times clicked Create six times on a file
+  // that couldn't be read any more: adding it again used to start over.
+  const doomed = fixture('pauses-to-delete.mp3')
+  copyFileSync(fixture('pauses.mp3'), doomed)
+  await page.goto('/add-chapters-to-mp3')
+  const pick = page.getByLabel('Choose an audio file to add chapters to')
+  await pick.setInputFiles(doomed)
+  await page.locator('#min-chapter').fill('0.2')
+  await page.getByRole('button', { name: 'Detect from silence' }).click()
+  await expect(page.getByLabel('Chapter title')).toHaveCount(3)
+  await page.getByLabel('Chapter title').nth(1).fill('Kept Title')
+  await page.locator('#ch-title').fill('Kept Book')
+
+  unlinkSync(doomed)
+  const create = page.getByRole('button', { name: 'Create chaptered M4B' })
+  await create.click()
+  await expect(page.getByRole('alert').filter({ hasText: 'Add the same file again: the chapters and details you set stay.' })).toBeVisible()
+  await expect(page.getByText('Your chaptered audiobook is ready')).toHaveCount(0)
+
+  // Picked again the way a visitor does: the drop zone empties its file input
+  // when it opens the picker, so the same file counts as a new choice.
+  copyFileSync(fixture('pauses.mp3'), doomed)
+  const chooser = page.waitForEvent('filechooser')
+  await page.getByRole('button', { name: 'Drop an audio file here, or press Enter to browse' }).click()
+  await (await chooser).setFiles(doomed)
+  await expect(page.getByText('Added again. The chapters and details you set are kept.')).toBeVisible()
+  await expect(page.getByRole('alert').filter({ hasText: 'Adding chapters failed.' })).toHaveCount(0)
+  await expect(page.getByLabel('Chapter title')).toHaveCount(3)
+  await expect(page.getByLabel('Chapter title').nth(1)).toHaveValue('Kept Title')
+  await expect(page.locator('#ch-title')).toHaveValue('Kept Book')
+  await create.click()
+  await expect(page.getByText('Your chaptered audiobook is ready')).toBeVisible()
+  unlinkSync(doomed)
+})
+
 test('converter: a file with its cue sheet is offered to Add chapters with those chapters', async ({ page }) => {
   await page.goto('/')
   await page.getByLabel('Choose audio files and a cover image').setInputFiles([fixture('pauses.mp3'), fixture('pauses.cue')])

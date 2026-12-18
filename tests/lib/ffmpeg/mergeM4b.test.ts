@@ -6,6 +6,8 @@ import {
   buildMergeMuxArgs,
   buildPartCopyArgs,
   buildPartEncodeArgs,
+  estimateMergedBytes,
+  mergeTooBigAdvice,
   type MergePart,
 } from '@/lib/ffmpeg/mergeM4b'
 import type { AudioStreamInfo } from '@/lib/ffmpeg/probeM4b'
@@ -181,5 +183,32 @@ describe('analyzeCompatibility', () => {
   it('requires re-encode for a non-AAC codec', () => {
     const r = analyzeCompatibility([{ codec: 'alac', sampleRate: 44100, channelLayout: 'stereo' }, aac(44100, 'stereo')])
     expect(r.canCopy).toBe(false)
+  })
+})
+
+describe('the size of the merged book', () => {
+  const HOUR = 3_600_000
+  const GB = 1024 * 1024 * 1024
+
+  it('copied, it is the size of the files; re-encoded, the bitrate over the length', () => {
+    expect(estimateMergedBytes({ reencode: false, inputBytes: 2.3 * GB, totalDurationMs: 72 * HOUR, bitrate: 64 })).toBe(2.3 * GB)
+    // 72 hours at 64 kbps: 2.07 GB.
+    expect(estimateMergedBytes({ reencode: true, inputBytes: 2.3 * GB, totalDurationMs: 72 * HOUR, bitrate: 64 })).toBe(
+      (64_000 * 72 * 3600) / 8,
+    )
+  })
+
+  it('advises making the books smaller first when 48 kbps brings them under the limit', () => {
+    // The Dec 2026 failure: 72 hours of 2.3 GB, copied.
+    expect(mergeTooBigAdvice(false, 72 * HOUR)).toBe(
+      'Merge fewer books into one, or make the books smaller first with the M4B compressor: at 48 kbps these 72 hours come to about 1.4 GB.',
+    )
+    // Past about 99 hours even 48 kbps is too big.
+    expect(mergeTooBigAdvice(false, 100 * HOUR)).toBe('Merge fewer books into one.')
+    // Big files of under an hour: no sum of hours to name.
+    expect(mergeTooBigAdvice(false, 20 * 60_000)).toBe('Merge fewer books into one.')
+    expect(mergeTooBigAdvice(false, 0)).toBe('Merge fewer books into one.')
+    // Re-encoding, the bitrate is picked here.
+    expect(mergeTooBigAdvice(true, 72 * HOUR)).toBe('Pick a lower bitrate, or merge fewer books into one.')
   })
 })

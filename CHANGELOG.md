@@ -6,6 +6,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 
 ---
 
+## [1.25.3] — 2026-12-18
+
+### Fixed
+- **Add chapters refuses a file it can't read as soon as you add it.** An empty or broken file, or one that isn't audio, was taken without a word, so you could set up all the chapters before "Create chaptered M4B" said it couldn't tell how long the file was. It now says at once that the file can't be read and may be incomplete (still downloading or copying?), damaged, or not an audio file. A file that was already there stays.
+- **Adding the same file to Add chapters again keeps your chapters.** When a file was changed, moved or deleted after you added it, the advice was to add it again, but that started over and threw away the chapters you had set or pasted. Adding the same file again (same name and length) now replaces only the file: the chapters, title, author, cover and bitrate stay, and a line says so. The message after such a failure now says exactly that, instead of telling you to remove the file first.
+- **Add chapters checks the file before it starts,** as the converter does since 1.25.2: one that can't be read any more is reported when you click Create, before anything runs. A quick double click no longer starts two runs.
+- **The merger warns before making a book that's too big for the browser.** Above about 2 GB (the size of the files when they're joined without re-encoding), a note before the merge says it may fail at the end, and what to do instead: merge fewer books into one, or make the books smaller first with the compressor (at 48 kbps, 72 hours come to about 1.4 GB). When such a merge does fail at the end, the message now says the book is too big for your browser to hold, instead of showing the browser's own error text.
+
+---
+
 ## [1.25.2] — 2026-12-15
 
 ### Fixed

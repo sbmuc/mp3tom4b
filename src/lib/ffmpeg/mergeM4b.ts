@@ -12,6 +12,7 @@ import type { Chapter } from './splitChapters'
 import type { AudioStreamInfo } from './probeM4b'
 import { resizeCoverImage } from '@/lib/image/resize'
 import { runFFmpeg } from './run'
+import { estimateOutputBytes, formatEstimatedSize, LIKELY_TOO_BIG_BYTES } from '@/lib/audio/bitrate'
 
 const OUTPUT_PATH = 'merge_out.m4b'
 const META_PATH = 'merge_meta.ffmeta'
@@ -193,6 +194,29 @@ function fileExtension(name: string): string {
 
 const TIME_RE = /time=(\d+):(\d{2}):(\d{2})\.(\d{1,2})/
 
+/**
+ * About how big the merged book will be: copied, the size of the files
+ * (audio, covers and all); re-encoded, the bitrate over the whole length.
+ * Pure + unit-testable.
+ */
+export function estimateMergedBytes(o: { reencode: boolean; inputBytes: number; totalDurationMs: number; bitrate: number }): number {
+  return o.reencode ? estimateOutputBytes(o.totalDurationMs / 1000, o.bitrate) : o.inputBytes
+}
+
+/**
+ * What to do instead when the merged book would be too big for the browser
+ * (LIKELY_TOO_BIG_BYTES). Copied, the parts keep their bitrate, so making
+ * them smaller first is the way, when 48 kbps brings the whole under the
+ * limit. Pure + unit-testable.
+ */
+export function mergeTooBigAdvice(reencode: boolean, totalDurationMs: number): string {
+  if (reencode) return 'Pick a lower bitrate, or merge fewer books into one.'
+  const at48 = estimateOutputBytes(totalDurationMs / 1000, 48)
+  const hours = Math.round(totalDurationMs / 3_600_000)
+  if (hours < 1 || at48 > LIKELY_TOO_BIG_BYTES) return 'Merge fewer books into one.'
+  return `Merge fewer books into one, or make the books smaller first with the M4B compressor: at 48 kbps these ${hours} hours come to about ${formatEstimatedSize(at48).slice(1)}.`
+}
+
 export interface MergeOptions {
   /** Input files in final (merge) order. */
   files: File[]
@@ -345,7 +369,14 @@ export async function mergeM4B(opts: MergeOptions): Promise<Blob> {
   } catch (err) {
     const failure = noteFailureStep(err, step)
     console.error('mp3tom4b merge failed:', failure)
-    emit({ status: 'error', percent: 0, label: humanizeFfmpegError(failure, { wholeBook: true }) })
+    const expectedBytes = estimateMergedBytes({
+      reencode,
+      inputBytes: files.reduce((sum, f) => sum + f.size, 0),
+      totalDurationMs,
+      bitrate,
+    })
+    const tooBig = { bytes: expectedBytes, advice: mergeTooBigAdvice(reencode, totalDurationMs) }
+    emit({ status: 'error', percent: 0, label: humanizeFfmpegError(failure, { wholeBook: true, tooBig }) })
     throw failure
   } finally {
     await unmount(ffmpeg, INPUT_DIR)

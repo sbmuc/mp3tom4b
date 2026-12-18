@@ -1,3 +1,5 @@
+import { LIKELY_TOO_BIG_BYTES } from '@/lib/audio/bitrate'
+
 // Running out of memory, in each browser engine's words: the wasm memory
 // trap (measured in V8 and JavaScriptCore; SpiderMonkey's from its message
 // list), a failed allocation, or ffmpeg's own ENOMEM line (see run.ts).
@@ -105,6 +107,24 @@ export const OUT_OF_MEMORY_WHOLE_BOOK =
 export const SOURCE_CHANGED =
   "the file couldn't be read any more. It was changed, moved or deleted after you added it, for example while it was still downloading, syncing or being copied. Remove it, add it again, and leave the files alone until it's done."
 
+/**
+ * The same for Add chapters, which keeps the chapters and details when the
+ * same file is added again. Its "Remove file" starts over, so that advice
+ * would cost them: in Dec 2026 a visitor with 51 pasted chapter times clicked
+ * Create six times instead.
+ */
+export const SOURCE_CHANGED_ADD_AGAIN =
+  "the file couldn't be read any more. It was changed, moved or deleted after you added it, for example while it was still downloading, syncing or being copied. Add the same file again: the chapters and details you set stay. Then leave the file alone until it's done."
+
+/**
+ * A finished book bigger than a browser can hold (LIKELY_TOO_BIG_BYTES) that
+ * failed when it was read out of the engine. A 72-hour merge of 2.3 GB in
+ * Firefox said only "TypeError: …" (Dec 2026).
+ */
+export function tooBigToHold(bytes: number, advice: string): string {
+  return `At about ${(bytes / (1024 * 1024 * 1024)).toFixed(1)} GB this audiobook is too big for your browser to hold in one piece. ${advice}`
+}
+
 /** The cover image failed to be made into the JPEG that goes into the book. */
 export const COVER_UNUSABLE =
   "The cover image couldn't be used. Add it again or pick another image, then try again. Your audio files are fine."
@@ -158,12 +178,23 @@ export function readFailureMessage(err: unknown, fallback: string): string {
  * ffmpeg.wasm throws numbers (POSIX codes), bare strings, or Error objects
  * with cryptic wasm messages — none of which mean anything to end users.
  * `wholeBook`: the tool reworks one whole book, so running out of memory is
- * about its length (OUT_OF_MEMORY_WHOLE_BOOK).
+ * about its length (OUT_OF_MEMORY_WHOLE_BOOK). `sourceChanged`: what to say
+ * when a source file changed on disk, if not SOURCE_CHANGED. `tooBig`: the
+ * finished book's expected size and what to do instead; a failure reading out
+ * a book above LIKELY_TOO_BIG_BYTES says so (tooBigToHold), whatever the
+ * browser's words.
  */
-export function humanizeFfmpegError(err: unknown, opts: { wholeBook?: boolean } = {}): string {
+export function humanizeFfmpegError(
+  err: unknown,
+  opts: { wholeBook?: boolean; sourceChanged?: string; tooBig?: { bytes: number; advice: string } } = {},
+): string {
   if (isEngineLoadError(err)) return ENGINE_DOWNLOAD_FAILED
   const raw = extractMessage(err)
   const outOfMemory = opts.wholeBook ? OUT_OF_MEMORY_WHOLE_BOOK : OUT_OF_MEMORY
+
+  if (opts.tooBig && opts.tooBig.bytes > LIKELY_TOO_BIG_BYTES && notedStep(err) === 'reading_output') {
+    return tooBigToHold(opts.tooBig.bytes, opts.tooBig.advice)
+  }
 
   // Memory exhaustion — by far the most common failure on large audiobooks.
   // Converting, what it takes is about twice the finished file, so the
@@ -177,7 +208,7 @@ export function humanizeFfmpegError(err: unknown, opts: { wholeBook?: boolean } 
 
   if (NOT_READABLE_PATTERN.test(raw)) {
     if (inPartStep(err, raw)) return TOO_BIG_FOR_BROWSER
-    return capitalize(`${chapterPrefix(raw)}${SOURCE_CHANGED}`)
+    return capitalize(`${chapterPrefix(raw)}${opts.sourceChanged ?? SOURCE_CHANGED}`)
   }
 
   if (DAMAGED_PATTERN.test(raw)) return capitalize(`${chapterPrefix(raw)}${DAMAGED_OR_PROTECTED}`)
