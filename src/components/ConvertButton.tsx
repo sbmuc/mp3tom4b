@@ -4,6 +4,7 @@ import { useRef } from 'react'
 import { Loader2, Wand2, X } from 'lucide-react'
 import { trackEvent, trackFailure } from '@/lib/analytics'
 import { unreadableNow } from '@/lib/audio/validate'
+import { keptKbps } from '@/lib/audio/bitrate'
 import { resetFFmpegAfterFailure } from '@/lib/ffmpeg/client'
 import { convertToM4B } from '@/lib/ffmpeg/convert'
 import { editM4B } from '@/lib/ffmpeg/editM4b'
@@ -33,6 +34,7 @@ export default function ConvertButton() {
   const lastBuild = useConversionStore((s) => s.lastBuild)
   const setLastBuild = useConversionStore((s) => s.setLastBuild)
   const setShortChapters = useConversionStore((s) => s.setShortChapters)
+  const setKeptKbps = useConversionStore((s) => s.setKeptKbps)
   const markChangedOnDisk = useConversionStore((s) => s.markChangedOnDisk)
 
   // Tracks whether the current conversion was explicitly cancelled so we can
@@ -163,6 +165,7 @@ export default function ConvertButton() {
     // held twice at the moment memory is tightest.
     setLastBuild(null)
     setShortChapters([])
+    setKeptKbps(null)
     const startedAt = Date.now()
     const shape = {
       fileCount: files.length,
@@ -184,6 +187,7 @@ export default function ConvertButton() {
       const blob = result.blob
       setOutputBlob(blob)
       setShortChapters(result.shortChapters)
+      setKeptKbps(result.copied ? keptKbps(files) : null)
       setLastBuild({
         blob,
         key: buildKey(files, bitrate),

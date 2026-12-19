@@ -48,6 +48,24 @@ export function lowSourceKbps(files: Pick<AudioFile, 'sourceBitrateKbps' | 'sour
 }
 
 /**
+ * The bitrate an M4B keeps when its AAC files are joined as they are (the
+ * converter's copy path, `mayStreamCopy`): their average, by length, in kbps.
+ * Null when a file's bitrate or length isn't known. Issue #32: a visitor who
+ * picked 64 kbps got 69, and 55 for another book, without being told why.
+ */
+export function keptKbps(files: Pick<AudioFile, 'sourceBitrateKbps' | 'duration'>[]): number | null {
+  if (files.length === 0) return null
+  let bits = 0
+  let seconds = 0
+  for (const f of files) {
+    if (!(f.sourceBitrateKbps != null && f.sourceBitrateKbps > 0 && f.duration != null && f.duration > 0)) return null
+    bits += f.sourceBitrateKbps * f.duration
+    seconds += f.duration
+  }
+  return Math.round(bits / seconds)
+}
+
+/**
  * Approximate output file size in bytes for the given total duration and
  * AAC bitrate. Container overhead (cover art, chapter atoms, mp4 boxes) is
  * small relative to a multi-hour audio stream, so we don't model it.

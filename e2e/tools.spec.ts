@@ -106,6 +106,31 @@ test('converter: a file deleted from the disk after it was added is marked befor
   await expect(page.getByText('Your audiobook is ready')).toBeVisible()
 })
 
+test('converter: AAC files joined as they are say the M4B keeps their bitrate, before and after', async ({ page }) => {
+  // Issue #32: a visitor picked 64 kbps and got 69, and 55 for another book,
+  // without being told the files were joined without re-encoding.
+  await page.goto('/')
+  await page.getByLabel('Choose audio files and a cover image').setInputFiles([fixture('aac-1.m4a'), fixture('aac-2.m4a')])
+  await expect(page.getByText(/^2 files ·/)).toBeVisible()
+  await expect(page.getByText(/Your files are AAC already, at about \d+ kbps\. When their audio settings match, they're joined as they are/)).toBeVisible()
+  // These files have no tags.
+  await page.locator('#md-title').fill('AAC Book')
+  await page.locator('#md-author').fill('AAC Author')
+  await page.getByRole('button', { name: 'Convert to M4B' }).click()
+  await expect(page.getByText('Your audiobook is ready')).toBeVisible()
+  await expect(page.getByText(/Joined without re-encoding: your files were AAC already, so the M4B keeps their bitrate \(about \d+ kbps\)/)).toBeVisible()
+})
+
+test('converter: MP3s are encoded, with no word about keeping their bitrate', async ({ page }) => {
+  await page.goto('/')
+  await page.getByLabel('Choose audio files and a cover image').setInputFiles([fixture('chapter-1.mp3'), fixture('chapter-2.mp3')])
+  await expect(page.getByText(/^2 files ·/)).toBeVisible()
+  await page.getByRole('button', { name: 'Convert to M4B' }).click()
+  await expect(page.getByText('Your audiobook is ready')).toBeVisible()
+  await expect(page.getByText(/Your files are AAC already/)).toHaveCount(0)
+  await expect(page.getByText(/Joined without re-encoding/)).toHaveCount(0)
+})
+
 test('converter: the result opens in the editor', async ({ page }) => {
   await page.goto('/')
   await page.getByLabel('Choose audio files and a cover image').setInputFiles([fixture('chapter-1.mp3'), fixture('chapter-2.mp3')])
@@ -698,6 +723,8 @@ test('converter: pasted titles, a copied list, and the description from iTunes g
 
   await page.getByRole('button', { name: 'Look up online' }).click()
   await page.getByRole('button', { name: 'Search', exact: true }).click()
+  // Issue #33: the sources have no narrators, and the panel says so.
+  await expect(page.getByText("iTunes and Open Library don't list narrators, so the narrator stays as you typed it.")).toBeVisible()
   await page.getByRole('button', { name: 'Use this' }).click()
   await expect(page.locator('#md-description')).toHaveValue('Bold start.\n\nSecond & last.')
   await expect(page.locator('label[for="md-description"]').getByText('from iTunes')).toBeVisible()

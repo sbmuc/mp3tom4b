@@ -161,6 +161,12 @@ export async function makeFixtures(): Promise<void> {
   await make([...tone(450).map((x) => x.replace('duration=3', 'duration=5')), '-c:a', 'libmp3lame', '-b:a', '64k', '-id3v2_version', '0'], 'bad-cover.mp3')
   writeFileSync(fixture('bad-cover.mp3'), Buffer.concat([id3WithBrokenCover(), readFileSync(fixture('bad-cover.mp3'))]))
 
+  // Two AAC .m4a files with the same settings: the converter joins them as
+  // they are, so the M4B keeps their bitrate (issue #32).
+  for (const n of [1, 2]) {
+    await make([...tone(300 + n * 100).map((x) => x.replace('duration=3', 'duration=8')), '-c:a', 'aac', '-b:a', '48k', '-f', 'mp4'], `aac-${n}.m4a`)
+  }
+
   // Files with their audio scrambled and their header intact: they open, and
   // encoding them fails (most of it can't be decoded). The M4A is 128 kbps so
   // the converter encodes it instead of copying it.

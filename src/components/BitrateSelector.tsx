@@ -9,12 +9,13 @@ import {
   effectiveKbps,
   estimateOutputBytes,
   formatEstimatedSize,
+  keptKbps,
   LIKELY_TOO_BIG_BYTES,
   LIKELY_TOO_LONG_SEC,
   lowSourceKbps,
   type BitrateAdvice,
 } from '@/lib/audio/bitrate'
-import { pickEncodeTarget } from '@/lib/ffmpeg/concatPlan'
+import { mayStreamCopy, pickEncodeTarget } from '@/lib/ffmpeg/concatPlan'
 import type { Bitrate } from '@/types'
 import TooLongWarning from '@/components/TooLongWarning'
 
@@ -100,9 +101,16 @@ export default function BitrateSelector() {
   const readable = files.filter((f) => !f.unreadable)
   const target = pickEncodeTarget(readable)
   const actualKbps = effectiveKbps(bitrate, target)
-  const estimatedBytes = totalSeconds > 0 ? estimateOutputBytes(totalSeconds, actualKbps) : 0
+  // AAC files at about this bitrate or below are joined as they are
+  // (convert.ts), so the M4B keeps their bitrate, not the one picked: say so,
+  // and size it at theirs (issue #32).
+  const copying = mayStreamCopy(readable, bitrate)
+  const copyKbps = copying ? keptKbps(readable) : null
+  const shownKbps = copyKbps ?? actualKbps
+  const estimatedBytes = totalSeconds > 0 ? estimateOutputBytes(totalSeconds, shownKbps) : 0
   const estimateLabel = formatEstimatedSize(estimatedBytes)
-  const advice = bitrateAdvice(bitrate, readable)
+  // Copied, a higher setting doesn't make the M4B bigger, which the advice would say.
+  const advice = copying ? null : bitrateAdvice(bitrate, readable)
   // Too long to put together at any bitrate: said instead of "too big", whose
   // advice (a lower bitrate) wouldn't help.
   const tooLong = totalSeconds > LIKELY_TOO_LONG_SEC
@@ -159,7 +167,7 @@ export default function BitrateSelector() {
             aria-live="polite"
             className="ml-auto font-mono text-xs text-zinc-500 dark:text-zinc-400"
           >
-            {estimateLabel} at {actualKbps < bitrate ? `~${actualKbps}` : bitrate} kbps
+            {estimateLabel} at {shownKbps !== bitrate ? `~${shownKbps}` : bitrate} kbps
           </span>
         )}
       </div>
@@ -197,6 +205,20 @@ export default function BitrateSelector() {
               Use {advice.enough} kbps
             </button>
           </div>
+        </div>
+      )}
+
+      {copying && (
+        <div
+          role="status"
+          className="mt-3 flex items-start gap-2 rounded-md border border-zinc-200 bg-zinc-50 p-3 text-sm text-zinc-700 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-300"
+        >
+          <Info size={16} className="mt-0.5 shrink-0 text-accent-700 dark:text-accent-400" aria-hidden="true" />
+          <p>
+            Your files are AAC already{copyKbps != null ? `, at about ${copyKbps} kbps` : ''}. When their audio settings
+            match, they&apos;re joined as they are, without re-encoding: much faster, nothing lost, and the M4B keeps
+            their bitrate.
+          </p>
         </div>
       )}
 

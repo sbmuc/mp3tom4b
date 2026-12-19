@@ -360,6 +360,10 @@ export default function MetadataLookup() {
                   </li>
                 ))}
               </ul>
+              {/* Issue #33: a visitor took the empty narrator for a bug. */}
+              <p className="mt-2 text-xs text-zinc-500 dark:text-zinc-400">
+                iTunes and Open Library don&apos;t list narrators, so the narrator stays as you typed it.
+              </p>
             </>
           )}
 
