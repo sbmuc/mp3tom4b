@@ -19,7 +19,10 @@ export interface ItunesResult {
   key: string
   title: string
   authors: string[]
-  /** iTunes audiobook entries rarely expose narrator as a discrete field. */
+  /**
+   * Not filled: the Search API has no narrator field and its descriptions
+   * rarely name one (checked Dec 2026, issue #33). The lookup panel says so.
+   */
   narrator?: string
   year?: string
   /** 1200×1200 cover URL, derived from the API's 100×100 URL. */

@@ -115,7 +115,11 @@ const FAQS: { q: string; a: string; aNode?: ReactNode }[] = [
   },
   {
     q: 'Why is the narrator missing from online lookup results?',
-    a: 'Narrator data isn\'t reliably available from the public sources we query (iTunes and Open Library). Type the narrator into the form manually; online lookups never overwrite a value you\'ve filled in.',
+    a: 'The two public sources the lookup asks, iTunes and Open Library, don\'t list narrators. So picking a result fills in the title, author, year and description (and the cover, if you want it), and leaves the narrator as you typed it. Type the narrator in yourself.',
+  },
+  {
+    q: 'Why isn\'t my M4B exactly the bitrate I picked?',
+    a: 'There are three reasons. If your files are AAC already (.m4a) at about the bitrate you picked or below it, they\'re joined as they are, without re-encoding: much faster, and nothing is lost. The M4B then keeps their bitrate, for example 55 or 69 kbps when you picked 64, and the tool says so before and after converting. When it does encode, the AAC encoder aims at an average: it spends more on busy passages and less on quiet ones, so the result lands a few kbps over or under (64 kbps usually comes out at about 65). And audio with a low sample rate can\'t use a high bitrate: at 22 kHz the encoder tops out at about 100 kbps, so 128 kbps gives about 90 to 100. The tool says this before you convert, with the size the M4B will really be.',
   },
   {
     q: 'Is mp3tom4b really free?',

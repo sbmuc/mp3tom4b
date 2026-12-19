@@ -53,6 +53,8 @@ export interface ConvertResult {
   durationMs: number
   /** Chapters much shorter than their files: part of the file couldn't be decoded. */
   shortChapters: ShortChapter[]
+  /** The files were AAC already and joined as they are, so the M4B keeps their bitrate. */
+  copied: boolean
 }
 
 export interface ConvertOptions {
@@ -474,6 +476,7 @@ export async function convertToM4B(opts: ConvertOptions): Promise<ConvertResult>
       emit({ status: 'encoding', percent: 10, label: 'Copying chapters (already AAC)…' })
       partSec = await copyIfCompatible(files, emit)
     }
+    const copied = partSec != null
     if (!partSec) {
       const workers = workerCount()
       const cuts = await planCuts(files, segments.map((s) => s.durationMs / 1000), workers, emit)
@@ -595,7 +598,7 @@ export async function convertToM4B(opts: ConvertOptions): Promise<ConvertResult>
     const blob = new Blob([ownedBytes(data)], { type: 'audio/mp4' })
 
     emit({ status: 'done', percent: 100, label: 'Done.' })
-    return { blob, starts: chapters.map((c) => c.startMs), durationMs: totalMuxDurationMs, shortChapters }
+    return { blob, starts: chapters.map((c) => c.startMs), durationMs: totalMuxDurationMs, shortChapters, copied }
   } catch (err) {
     console.error('mp3tom4b conversion failed:', err)
     emit({ status: 'error', percent: 0, label: humanizeFfmpegError(err) })

@@ -6,6 +6,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 
 ---
 
+## [1.25.4] — 2026-12-19
+
+### Changed
+- **The converter says when your files keep their own bitrate** (issue #32). Files that are AAC already (.m4a) at about the bitrate you picked or below are joined as they are, without re-encoding: much faster, with nothing lost. But the M4B then keeps their bitrate, so picking 64 kbps could give 69 or 55 without a word. A note under the bitrate now says so before you convert, the size estimate uses their bitrate, and the finished card says the files were joined without re-encoding and at about what bitrate. The FAQ explains the other reasons a bitrate differs a little from the one picked.
+- **The online lookup says it doesn't fill in the narrator** (issue #33). iTunes and Open Library, the sources it asks, don't list narrators. A line under the results now says so, and the FAQ answer is clearer.
+
+---
+
 ## [1.25.3] — 2026-12-18
 
 ### Fixed

@@ -8,6 +8,7 @@ import {
   canCompress,
   compressShrinks,
   defaultCompressBitrate,
+  keptKbps,
   LIKELY_TOO_BIG_BYTES,
   lowSourceKbps,
   suggestBitrate,
@@ -66,6 +67,20 @@ describe('lowSourceKbps', () => {
     expect(lowSourceKbps([{ sourceBitrateKbps: 24 }, { sourceBitrateKbps: 32 }])).toBe(32)
     expect(lowSourceKbps([{ sourceBitrateKbps: 64 }])).toBeNull()
     expect(lowSourceKbps([])).toBeNull()
+  })
+})
+
+describe('keptKbps', () => {
+  it("is the AAC files' average by length, the bitrate an M4B joined from them keeps", () => {
+    // Issue #32: 64 kbps picked, 69 and 55 came out: the files were joined as they were.
+    expect(keptKbps([{ sourceBitrateKbps: 69, duration: 3600 }])).toBe(69)
+    expect(keptKbps([{ sourceBitrateKbps: 50, duration: 3000 }, { sourceBitrateKbps: 80, duration: 1000 }])).toBe(58)
+  })
+
+  it('is unknown when a file has no bitrate or length', () => {
+    expect(keptKbps([])).toBeNull()
+    expect(keptKbps([{ sourceBitrateKbps: 69, duration: null }])).toBeNull()
+    expect(keptKbps([{ sourceBitrateKbps: undefined, duration: 60 }])).toBeNull()
   })
 })
 

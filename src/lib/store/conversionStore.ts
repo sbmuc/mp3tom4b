@@ -128,6 +128,9 @@ interface ConversionStore {
   /** Chapters that came out much shorter than their files (see convert.ts). */
   shortChapters: ShortChapter[]
   setShortChapters: (short: ShortChapter[]) => void
+  /** The last M4B's bitrate when its AAC files were joined as they are, else null. */
+  keptKbps: number | null
+  setKeptKbps: (kbps: number | null) => void
   /** Cancel a running conversion. Files and metadata are preserved for retry. */
   cancelConversion: () => void
 
@@ -313,6 +316,8 @@ export const useConversionStore = create<ConversionStore>((set) => ({
   setLastBuild: (build) => set({ lastBuild: build }),
   shortChapters: [],
   setShortChapters: (short) => set({ shortChapters: short }),
+  keptKbps: null,
+  setKeptKbps: (kbps) => set({ keptKbps: kbps }),
 
   cancelConversion: () => {
     terminateFFmpeg()
@@ -348,6 +353,7 @@ export const useConversionStore = create<ConversionStore>((set) => ({
       outputBlob: null,
       lastBuild: null,
       shortChapters: [],
+      keptKbps: null,
       duplicateNotice: null,
       flashingIds: new Set(),
       cue: null,

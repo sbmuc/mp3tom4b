@@ -30,6 +30,7 @@ export default function DownloadCard() {
   const fileCount = useConversionStore((s) => s.files.length)
   const reset = useConversionStore((s) => s.reset)
   const shortChapters = useConversionStore((s) => s.shortChapters)
+  const keptKbps = useConversionStore((s) => s.keptKbps)
   // Only titles, tags or the cover changed since the last M4B (ConvertButton).
   const canUpdate = useConversionStore((s) => s.lastBuild != null && s.lastBuild.key === buildKey(s.files, s.bitrate))
   const [url, setUrl] = useState<string | null>(null)
@@ -105,6 +106,12 @@ export default function DownloadCard() {
           <p className="mt-0.5 font-mono text-xs text-emerald-700 dark:text-emerald-300">
             {resolved} · {formatBytes(outputBlob.size)}
           </p>
+          {keptKbps != null && (
+            <p className="mt-1 text-xs text-emerald-800 dark:text-emerald-200">
+              Joined without re-encoding: your files were AAC already, so the M4B keeps their bitrate (about{' '}
+              {keptKbps} kbps), with nothing lost.
+            </p>
+          )}
         </div>
       </div>
 
