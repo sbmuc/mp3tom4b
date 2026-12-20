@@ -6,6 +6,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 
 ---
 
+## [1.25.5] — 2026-12-20
+
+### Changed
+- **The FAQ explains why a book with many silent pauses comes out below the bitrate you picked** (issue #32). Pauses of total digital silence, which many audiobooks have after noise removal, cost the encoder almost nothing. So such a book can come out 10 to 20% lower, for example 55 kbps when you picked 64, while the speech still gets the full bitrate.
+
+---
+
 ## [1.25.4] — 2026-12-19
 
 ### Changed
