@@ -523,6 +523,22 @@ test('converter: a chapter that came out much shorter than its file is pointed o
   await expect(page.getByText(/One chapter came out shorter than its file: “Damaged” is 0:1\d of 0:30/)).toBeVisible()
 })
 
+test('converter: an MP3 without a length header shows its real length and bitrate, and isn’t called damaged', async ({ page }) => {
+  // Browsers estimate such a file from its first frames, here silent and
+  // small: in Dec 2026 a healthy file showed as far longer, at 32 kbps, and
+  // the finished card said it might be damaged.
+  await page.goto('/')
+  await page.getByLabel('Choose audio files and a cover image').setInputFiles([fixture('no-length-header.mp3')])
+  await expect(page.getByText(/^1 file ·/)).toBeVisible()
+  await expect(page.getByText('0:30', { exact: true }).filter({ visible: true })).toBeVisible()
+  await expect(page.getByText(/Your audio is 32 kbps/)).toHaveCount(0)
+  await page.locator('#md-title').fill('Header Book')
+  await page.locator('#md-author').fill('Header Author')
+  await page.getByRole('button', { name: 'Convert to M4B' }).click()
+  await expect(page.getByText('Your audiobook is ready')).toBeVisible()
+  await expect(page.getByText(/came out shorter than/)).toHaveCount(0)
+})
+
 test('compressor: an M4B with MP3 audio inside is compressed', async ({ page }) => {
   await page.goto('/compress-m4b')
   await page.getByLabel('Choose an M4B to compress').setInputFiles(fixture('mp3-inside.m4b'))

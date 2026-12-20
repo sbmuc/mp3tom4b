@@ -1,5 +1,6 @@
 'use client'
 
+import { countedMp3Length } from '@/lib/audio/mp3Length'
 import { getFFmpeg } from './client'
 import { mountBlobs, unmount } from './files'
 import { oneAtATime } from './serial'
@@ -58,6 +59,11 @@ export function probeDurationViaAudioElement(file: File): Promise<number | null>
  * only when the browser cannot decode the format.
  */
 export async function probeDurationMs(file: File, virtualName: string): Promise<number> {
+  // The browser only estimates an MP3 without a length header (see mp3Length.ts).
+  if (/\.mp3$/i.test(file.name)) {
+    const counted = await countedMp3Length(file)
+    if (counted) return counted.durationMs
+  }
   const native = await probeDurationViaAudioElement(file)
   if (native != null) return native
   return oneAtATime(() => probeDurationWithFFmpeg(file, virtualName))
