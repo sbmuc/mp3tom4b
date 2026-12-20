@@ -6,6 +6,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 
 ---
 
+## [1.25.6] — 2026-12-20
+
+### Fixed
+- **MP3s without a length header get their real length.** An MP3 normally says in its first frame how long it is. When it doesn't, browsers estimate the length from the first few seconds, and for a variable-bitrate file that opens with silence that can be twice the real length or more. The file list then showed the wrong time, the bitrate advice took the file for 32 kbps and picked 32, and after converting the finished card said the healthy file might be damaged. Such files are now counted frame by frame when you add them, in the converter and in Add chapters, which takes about a second for a long book. A file that was really cut off still gets the warning.
+
+---
+
 ## [1.25.5] — 2026-12-20
 
 ### Changed

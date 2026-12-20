@@ -70,6 +70,21 @@ export function longToneFile(specs: ToneSpec[], format: ToneSpec['format'] = 'mp
   return render([...inputs, '-filter_complex', concat, '-ac', String(specs[0].channels), ...codecArgs({ format })], format, `lecture.${format}`)
 }
 
+/**
+ * A VBR MP3 without a length header: 10 s of silence, then 20 s of noise.
+ * Estimated from its first (silent, small) frames, it seems far longer.
+ */
+export function headerlessVbrMp3(): Promise<File> {
+  return render(
+    [
+      '-f', 'lavfi', '-t', '10', '-i', 'anullsrc=r=44100:cl=stereo', '-f', 'lavfi', '-t', '20', '-i', 'anoisesrc=c=pink:a=0.3:r=44100',
+      '-filter_complex', '[0:a][1:a]concat=n=2:v=0:a=1', '-ac', '2', '-c:a', 'libmp3lame', '-q:a', '4', '-write_xing', '0',
+    ],
+    'mp3',
+    'no-length-header.mp3',
+  )
+}
+
 /** A 1200×1200 JPEG cover of colour noise, written with the encoder fix in src/lib/ffmpeg/cover.ts. */
 export function detailedCoverFile(): Promise<File> {
   return render(

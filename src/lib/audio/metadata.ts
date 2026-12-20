@@ -1,6 +1,7 @@
 import { parseBlob } from 'music-metadata'
 import type { ExtractedMetadata, Genre } from '@/types'
 import { discFromTags } from './disc'
+import { countedMp3Length } from './mp3Length'
 import { yearOrDateFromTags } from './year'
 
 const KNOWN_GENRES: readonly Genre[] = ['Audiobook', 'Podcast', 'Lecture', 'Other']
@@ -68,14 +69,19 @@ export async function extractMetadata(file: File): Promise<ExtractedMetadata> {
       undefined
     const disc = discFromTags(common.disk)
     const coverFile = pictureToFile(common.picture?.[0])
+    // An MP3 without a length header is only estimated, from its first
+    // frames, which can be far off: count it instead.
+    const counted = format.codec?.endsWith('Layer 3') ? await countedMp3Length(file) : null
     const durationMs =
-      typeof format.duration === 'number' && Number.isFinite(format.duration)
+      counted?.durationMs ??
+      (typeof format.duration === 'number' && Number.isFinite(format.duration)
         ? Math.round(format.duration * 1000)
-        : undefined
+        : undefined)
     const sourceBitrateKbps =
-      typeof format.bitrate === 'number' && Number.isFinite(format.bitrate) && format.bitrate > 0
+      counted?.bitrateKbps ??
+      (typeof format.bitrate === 'number' && Number.isFinite(format.bitrate) && format.bitrate > 0
         ? Math.round(format.bitrate / 1000)
-        : undefined
+        : undefined)
     const sourceLossless = typeof format.lossless === 'boolean' ? format.lossless : undefined
     const sourceSampleRate =
       typeof format.sampleRate === 'number' && format.sampleRate > 0 ? format.sampleRate : undefined

@@ -107,6 +107,16 @@ export async function makeFixtures(): Promise<void> {
     writeFileSync(fixture('damaged.mp3'), b)
   }
 
+  // A healthy 30 s VBR MP3 without a length header that opens with silence:
+  // browsers estimate it at well over a minute from its first frames.
+  await make(
+    [
+      '-f', 'lavfi', '-t', '10', '-i', 'anullsrc=r=44100:cl=stereo', '-f', 'lavfi', '-t', '20', '-i', 'anoisesrc=c=pink:a=0.3:r=44100',
+      '-filter_complex', '[0:a][1:a]concat=n=2:v=0:a=1', '-ac', '2', '-c:a', 'libmp3lame', '-q:a', '4', '-write_xing', '0',
+    ],
+    'no-length-header.mp3',
+  )
+
   // Copy-protected books aren't opened; only the name counts here.
   writeFileSync(fixture('book.aax'), Buffer.from('aax '.repeat(100)))
 

@@ -12,6 +12,7 @@ vi.mock('@ffmpeg/util', () => ({
   fetchFile: async (f: Blob) => new Uint8Array(await f.arrayBuffer()),
 }))
 
+import { parseBlob } from 'music-metadata'
 import { convertToM4B } from '@/lib/ffmpeg/convert'
 import { clientMock } from './nodeFFmpeg'
 import {
@@ -21,6 +22,7 @@ import {
   asAudioFile,
   expectAppleDecodes,
   expectChaptersMatchAudio,
+  headerlessVbrMp3,
   mp3,
   toneFile,
   total,
@@ -209,6 +211,18 @@ describe('convertToM4B — a partly damaged file', () => {
     expect(result.shortChapters).toHaveLength(1)
     expect(result.shortChapters[0].title).toBe('Chapter 2')
     expect(result.shortChapters[0].gotSec).toBeLessThan(20)
+  })
+
+  it('takes the real length of an MP3 without a length header, and doesn’t call it short', async () => {
+    // Browsers and music-metadata estimate such a file from its first frames:
+    // in Dec 2026 a healthy file was called damaged after converting.
+    const file = await headerlessVbrMp3()
+    expect((await parseBlob(file)).format.duration).toBeGreaterThan(45)
+    const files = [await asAudioFile(await toneFile(mp3(440)), 0), await asAudioFile(file, 1)]
+    expect(files[1].duration).toBeCloseTo(30, 0)
+    const result = await convertToM4B({ files, metadata: META, coverFile: null, bitrate: 64 })
+    expect(result.shortChapters).toEqual([])
+    expect(result.durationMs / 1000).toBeCloseTo(33, 0)
   })
 
   it('reports nothing for whole files', async () => {

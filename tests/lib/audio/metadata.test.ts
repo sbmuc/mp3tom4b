@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { extractMetadata } from '@/lib/audio/metadata'
+import { concat, frames, secondsOf, xingFrame } from './mp3Frames'
 
 // Hoisted mock — `vi.mock` calls are lifted above all imports.
 vi.mock('music-metadata', () => ({
@@ -234,5 +235,33 @@ describe('extractMetadata — date and disc', () => {
     const result = await extractMetadata(dummyFile())
     expect(result.year).toBe('1937')
     expect(result.disc).toBeUndefined()
+  })
+})
+
+describe('extractMetadata — an MP3 without a length header', () => {
+  // 50 frames at 32 kbps, then 200 at 128: music-metadata estimates the
+  // length from the first frames, about 3.4 times too long.
+  const body = () => concat([...frames(50, { bitrateIndex: 1 }), ...frames(200, { bitrateIndex: 9 })])
+  const estimate = { codec: 'MPEG 1 Layer 3', duration: 22.2, bitrate: 32000 }
+
+  it('takes the counted length and bitrate over the estimate', async () => {
+    parseBlobMock.mockResolvedValue({ common: {}, format: estimate } as never)
+    const result = await extractMetadata(new File([body()], 'book.mp3'))
+    expect(result.durationMs).toBe(Math.round(secondsOf(250) * 1000))
+    expect(result.sourceBitrateKbps).toBe(109)
+  })
+
+  it('keeps what music-metadata says for an MP3 whose header gives the length', async () => {
+    parseBlobMock.mockResolvedValue({ common: {}, format: { ...estimate, duration: 6.557, bitrate: 108000 } } as never)
+    const withHeader = concat([xingFrame('Xing', { frames: 250 }), body()])
+    const result = await extractMetadata(new File([withHeader], 'book.mp3'))
+    expect(result.durationMs).toBe(6557)
+    expect(result.sourceBitrateKbps).toBe(108)
+  })
+
+  it('doesn’t count anything but MP3', async () => {
+    parseBlobMock.mockResolvedValue({ common: {}, format: { ...estimate, codec: 'AAC' } } as never)
+    const result = await extractMetadata(new File([body()], 'book.m4a'))
+    expect(result.durationMs).toBe(22200)
   })
 })
