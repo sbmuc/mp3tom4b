@@ -6,6 +6,22 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 
 ---
 
+## [1.27.0] — 2026-12-22
+
+### Added
+- **Tell Add chapters how many chapters there are.** If you know the number, fill it in next to "Detect from silence", and the chapters start at the longest pauses in the recording. In two narrated books of 21 and 29 hours, that put 33 of the 36 and 33 of the 37 chapter starts in the right place. The rest you can hear and correct in the list, as before.
+- **Undo for "Detect from silence" and "Split evenly".** Both replace the whole list, titles you typed included. Undo next to the result brings the old list back.
+
+### Changed
+- **Detection finds more of the real chapter starts.** When pauses are close together, it now uses the longest instead of the first. In the two books above it used to miss 7 of the 36 and 15 of the 37 chapter starts, and now it finds them all.
+- **Long files start with better settings.** For a file of an hour or more, detection starts with pauses of at least 3 seconds and chapters of at least 5 minutes. With the 1.5 seconds and 1 minute from before, one of the books came out with 276 chapters instead of 37; now it's 50. Shorter files start with the same settings as before.
+- **One scan is enough.** Every try used to go through the whole file again. Now it's scanned once, and other settings apply at once.
+
+### Fixed
+- **A chapter starts inside the pause.** At a short pause, it could start up to a quarter of a second too early, in the last word of the chapter before.
+
+---
+
 ## [1.26.0] — 2026-12-22
 
 ### Added

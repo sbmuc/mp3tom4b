@@ -18,6 +18,7 @@ import {
   ScanLine,
   Split,
   Trash2,
+  Undo2,
   Upload,
   X,
 } from 'lucide-react'
@@ -37,11 +38,18 @@ import { lowSourceKbps, suggestBitrate } from '@/lib/audio/bitrate'
 import {
   chapterizeFile,
   chapterLengthsMs,
-  describeSilenceResult,
-  detectSilenceChapters,
   proposeEqualChapters,
   type ChapterizeCoverMode,
 } from '@/lib/ffmpeg/chapterize'
+import {
+  chaptersAtPauses,
+  describeSilenceResult,
+  SCAN_GAP_MS,
+  scanForPauses,
+  silenceDefaults,
+  type PauseScan,
+  type SilenceSettings,
+} from '@/lib/ffmpeg/silence'
 import { probeDurationMs, UNREADABLE_AUDIO } from '@/lib/ffmpeg/probe'
 import { getFFmpeg, resetFFmpegAfterFailure, terminateFFmpeg } from '@/lib/ffmpeg/client'
 import { useWakeLock } from '@/lib/hooks/useWakeLock'
@@ -126,6 +134,11 @@ function parseTimecode(str: string): number | null {
 const rowsFromStarts = (starts: number[]): Row[] =>
   starts.map((ms, i) => ({ id: crypto.randomUUID(), timeStr: formatTimecode(ms), title: `Chapter ${i + 1}` }))
 
+/** What is in the rows, to see whether they changed. */
+const rowsKey = (rows: Row[]) => JSON.stringify(rows.map((r) => [r.timeStr, r.title]))
+/** The list a file without chapters starts with: nothing to lose. */
+const NO_CHAPTERS_KEY = rowsKey(rowsFromStarts([0]))
+
 /**
  * Rows from chapter marks (a cue sheet's tracks, the chapters a file already
  * has, or a pasted list): see timedRows for the rules.
@@ -165,10 +178,22 @@ export default function FileChapterizer() {
   // Generators
   const [equalValue, setEqualValue] = useState('10')
   const [equalUnit, setEqualUnit] = useState<'chapters' | 'minutes'>('chapters')
-  const [equalNote, setEqualNote] = useState<string | null>(null)
-  const [minGapSec, setMinGapSec] = useState('1.5')
-  const [minChapterMin, setMinChapterMin] = useState('1')
-  const [silenceNote, setSilenceNote] = useState<{ text: string; found: boolean } | null>(null)
+  const [chapterCount, setChapterCount] = useState('')
+  const [minGapSec, setMinGapSec] = useState('')
+  const [minChapterMin, setMinChapterMin] = useState('')
+  // The two above follow the length of each new file until one is changed.
+  const ownSettingsRef = useRef(false)
+  // What the last scan found in which file, so other settings apply at once.
+  const scanRef = useRef<{ file: File; scan: PauseScan } | null>(null)
+  // Where the chapters in the list come from; not `found` when it's a problem.
+  const [note, setNote] = useState<{ text: string; found: boolean } | null>(null)
+  // The list a split or detection took the place of, for Undo.
+  const [replaced, setReplaced] = useState<{ rows: Row[]; by: string } | null>(null)
+  // The list as it is now, for a detection that started a minute ago.
+  const rowsRef = useRef<Row[]>([])
+  useEffect(() => {
+    rowsRef.current = rows
+  }, [rows])
 
   // Cover
   const [coverMode, setCoverMode] = useState<ChapterizeCoverMode>('keep')
@@ -303,8 +328,9 @@ export default function FileChapterizer() {
     setLowSource(null)
     setMono(false)
     setSource({})
-    setEqualNote(null)
-    setSilenceNote(null)
+    setChapterCount('')
+    setNote(null)
+    setReplaced(null)
     setCoverMode('keep')
     setOriginalCoverFile(null)
     setUnreadableCover(false)
@@ -371,8 +397,14 @@ export default function FileChapterizer() {
 
       taken = true
       setAddedAgain(false)
-      setEqualNote(null)
-      setSilenceNote(null)
+      setNote(null)
+      setReplaced(null)
+      setChapterCount('')
+      if (!ownSettingsRef.current) {
+        const { minGapSec, minChapterMin } = silenceDefaults(dur)
+        setMinGapSec(String(minGapSec))
+        setMinChapterMin(String(minChapterMin))
+      }
       setCoverMode('keep')
       setReplaceFile(null)
       setCoverError(null)
@@ -389,7 +421,7 @@ export default function FileChapterizer() {
       if (fromOwn && fromOwn.rows.length > 1) {
         const { rows: ownRows, leftOut } = fromOwn
         setRows(ownRows)
-        setSilenceNote({
+        setNote({
           text:
             `The ${ownRows.length} chapters this file already has. Change them below, or replace them with one of the options above.` +
             (leftOut > 0
@@ -401,9 +433,9 @@ export default function FileChapterizer() {
 
       const sheet = cueFile ? parseCue(decodeCueBytes(new Uint8Array(await cueFile.arrayBuffer()))) : null
       if (cueFile && !sheet) {
-        setSilenceNote({ text: `"${cueFile.name}" doesn't list any tracks, so it was ignored.`, found: false })
+        setNote({ text: `"${cueFile.name}" doesn't list any tracks, so it was ignored.`, found: false })
       } else if (cueFile && sheet && sheet.files.length > 1) {
-        setSilenceNote({
+        setNote({
           text: `"${cueFile.name}" covers ${sheet.files.length} files; cue sheets for one file are what's supported so far.`,
           found: false,
         })
@@ -411,7 +443,7 @@ export default function FileChapterizer() {
         const { rows: cueRows, leftOut } = rowsFromMarks(sheet.chapters, dur)
         setRows(cueRows)
         const n = cueRows.length
-        setSilenceNote({
+        setNote({
           text:
             `${n} chapter${n === 1 ? '' : 's'} from "${cueFile.name}".` +
             (leftOut > 0
@@ -469,6 +501,22 @@ export default function FileChapterizer() {
     )
 
   // ---- generators ----
+  /** Put a new list in the place of the one there, which Undo brings back. */
+  const replaceRows = (next: Row[]) => {
+    const before = rowsRef.current
+    setReplaced(rowsKey(before) === NO_CHAPTERS_KEY ? null : { rows: before, by: rowsKey(next) })
+    setRows(next)
+  }
+  // Next to the note about the new list, and only while that list is as it was
+  // made: later changes would be lost.
+  const canUndo = note !== null && replaced !== null && replaced.by === rowsKey(rows)
+  const undoReplace = () => {
+    if (!replaced) return
+    setRows(replaced.rows)
+    setReplaced(null)
+    setNote({ text: 'The chapters that were there are back.', found: true })
+  }
+
   const applyEqual = () => {
     if (durationMs <= 0) return
     const num = Number(equalValue)
@@ -477,48 +525,62 @@ export default function FileChapterizer() {
     // Cap the split accordingly, otherwise the generator would produce duplicate
     // times that its own validation immediately rejects.
     const maxChapters = Math.max(1, Math.floor(durationMs / 1000))
-    let starts: number[]
-    if (equalUnit === 'chapters') {
-      const requested = Math.floor(num)
-      const count = Math.min(requested, maxChapters)
-      starts = proposeEqualChapters(durationMs, { count })
-      setEqualNote(
-        count < requested
-          ? `This file is only ${Math.floor(durationMs / 1000)} s long, so it was split into ${count} chapters.`
-          : null,
-      )
-    } else {
-      const intervalMs = Math.max(Math.round(num * 60_000), 1000)
-      starts = proposeEqualChapters(durationMs, { intervalMs })
-      setEqualNote(null)
+    const requested = Math.floor(num)
+    const capped = equalUnit === 'chapters' && requested > maxChapters
+    const starts =
+      equalUnit === 'chapters'
+        ? proposeEqualChapters(durationMs, { count: Math.min(requested, maxChapters) })
+        : proposeEqualChapters(durationMs, { intervalMs: Math.max(Math.round(num * 60_000), 1000) })
+    replaceRows(rowsFromStarts(starts))
+    const n = `${starts.length} chapter${starts.length === 1 ? '' : 's'}`
+    setNote(
+      capped
+        ? { text: `This file is only ${Math.floor(durationMs / 1000)} s long, so it was split into ${n}.`, found: false }
+        : { text: `Split evenly into ${n}.`, found: true },
+    )
+  }
+
+  // What to look for: a number of chapters, or else pauses of some length.
+  // Chapter times are whole seconds, so no more chapters than seconds, and
+  // none shorter than one.
+  const wantedCount = Math.min(Math.floor(Number(chapterCount)), Math.floor(durationMs / 1000))
+  const byCount = wantedCount >= 2
+  const silenceSettings = (): SilenceSettings => {
+    if (byCount) return { count: wantedCount }
+    const or = (typed: string, otherwise: number) => (Number(typed) > 0 ? Number(typed) : otherwise)
+    const defaults = silenceDefaults(durationMs)
+    return {
+      minGapMs: Math.max(100, Math.round(or(minGapSec, defaults.minGapSec) * 1000)),
+      minChapterMs: Math.max(1000, Math.round(or(minChapterMin, defaults.minChapterMin) * 60_000)),
     }
-    setRows(rowsFromStarts(starts))
-    setSilenceNote(null)
+  }
+
+  /** The pauses in the file: from the last scan, or a new one when that one is of no use. */
+  const findPauses = async (file: File, minGapMs: number): Promise<{ scan: PauseScan; scanned: boolean }> => {
+    const last = scanRef.current
+    if (last && last.file === file && last.scan.minGapMs <= minGapMs) return { scan: last.scan, scanned: false }
+    const scan = await scanForPauses(file, { minGapMs: Math.min(minGapMs, SCAN_GAP_MS), durationMs }, (p) => {
+      if (!cancelledRef.current) setProgress(p)
+    })
+    return { scan, scanned: true }
   }
 
   const runSilenceDetection = async () => {
     if (!file || isBusy) return
     cancelledRef.current = false
-    const gap = Number(minGapSec)
-    const gapSec = Number.isFinite(gap) && gap > 0 ? gap : 1.5
-    const shortest = Number(minChapterMin)
-    // Chapter times are whole seconds, so chapters can't be closer than that.
-    const minChapterMs = Number.isFinite(shortest) && shortest > 0 ? Math.max(1000, Math.round(shortest * 60_000)) : 60_000
-    setSilenceNote(null)
+    const settings = silenceSettings()
+    setNote(null)
     try {
-      const result = await detectSilenceChapters(
-        file,
-        { minGapMs: gapSec * 1000, minChapterMs, durationMs },
-        (p) => {
-          if (!cancelledRef.current) setProgress(p)
-        },
-      )
+      const { scan, scanned } = await findPauses(file, 'count' in settings ? SCAN_GAP_MS : settings.minGapMs)
       if (cancelledRef.current) return
-      // Keep the chapters already in the list when the scan found none.
-      if (result.starts.length > 1) setRows(rowsFromStarts(result.starts))
-      setSilenceNote({ text: describeSilenceResult(result, { minGapSec: gapSec, minChapterMs }), found: result.starts.length > 1 })
+      scanRef.current = { file, scan }
+      const result = chaptersAtPauses(scan.pauses, durationMs, settings)
+      // Keep the chapters already in the list when it found none.
+      const found = result.starts.length > 1
+      if (found) replaceRows(rowsFromStarts(result.starts))
+      setNote({ text: describeSilenceResult(result, settings), found })
       setProgress(idleProgress)
-      trackEvent('chapters_detected', { chapterCount: result.starts.length, pauses: result.pauses })
+      trackEvent('chapters_detected', { chapterCount: result.starts.length, pauses: result.pauses, byCount: 'count' in settings, scanned })
     } catch (err) {
       // error surfaced via onProgress
       if (!cancelledRef.current) {
@@ -689,6 +751,7 @@ export default function FileChapterizer() {
   const inputBase =
     'w-full rounded-md border bg-white px-3 py-2 text-sm text-zinc-900 placeholder-zinc-400 focus:outline-none focus:ring-2 focus:ring-accent-500 dark:bg-zinc-900 dark:text-zinc-100 dark:placeholder-zinc-400 border-zinc-300 dark:border-zinc-700'
   const labelClass = 'mb-1 block text-sm font-medium text-zinc-700 dark:text-zinc-300'
+  const fieldLabel = 'mb-1 block text-xs text-zinc-500 dark:text-zinc-400'
   const smallBtn =
     'inline-flex items-center gap-1.5 rounded-md border border-zinc-300 bg-white px-3 py-2 text-sm font-medium text-zinc-700 hover:bg-zinc-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-accent-500 disabled:cursor-not-allowed disabled:opacity-50 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-200 dark:hover:bg-zinc-800'
 
@@ -779,49 +842,64 @@ export default function FileChapterizer() {
           {/* Generators */}
           <section aria-label="Auto-fill chapters" className="mt-6 rounded-lg border border-zinc-200 bg-zinc-50 p-4 dark:border-zinc-800 dark:bg-zinc-900">
             <h2 className="text-sm font-semibold text-zinc-900 dark:text-zinc-100">Fill in chapters</h2>
-            <div className="mt-3 flex flex-col gap-4 sm:flex-row sm:flex-wrap sm:items-end">
-              <div className="flex items-end gap-2">
-                <div>
-                  <label htmlFor="equal-value" className="mb-1 block text-xs text-zinc-500 dark:text-zinc-400">Split evenly</label>
-                  <div className="flex items-center gap-2">
-                    <input
-                      id="equal-value" type="number" min={1} value={equalValue} disabled={isBusy}
-                      onChange={(e) => setEqualValue(e.target.value)}
-                      className={`${inputBase} w-20 font-mono`}
-                    />
-                    <select value={equalUnit} disabled={isBusy}
-                      onChange={(e) => setEqualUnit(e.target.value as 'chapters' | 'minutes')} className={`${inputBase} w-auto`}>
-                      <option value="chapters">chapters</option>
-                      <option value="minutes">min each</option>
-                    </select>
-                  </div>
+            <div className="mt-3 flex items-end gap-2">
+              <div>
+                <label htmlFor="equal-value" className={fieldLabel}>Split evenly</label>
+                <div className="flex items-center gap-2">
+                  <input
+                    id="equal-value" type="number" min={1} value={equalValue} disabled={isBusy}
+                    onChange={(e) => setEqualValue(e.target.value)}
+                    className={`${inputBase} !w-20 font-mono`}
+                  />
+                  <select value={equalUnit} disabled={isBusy} aria-label="Chapters or minutes"
+                    onChange={(e) => setEqualUnit(e.target.value as 'chapters' | 'minutes')} className={`${inputBase} !w-auto`}>
+                    <option value="chapters">chapters</option>
+                    <option value="minutes">min each</option>
+                  </select>
                 </div>
-                <button type="button" onClick={applyEqual} disabled={isBusy || durationMs <= 0} className={smallBtn}>
-                  <Split size={14} aria-hidden="true" /> Apply
-                </button>
               </div>
+              <button type="button" onClick={applyEqual} disabled={isBusy || durationMs <= 0} className={smallBtn}>
+                <Split size={14} aria-hidden="true" /> Apply
+              </button>
+            </div>
 
-              <div className="hidden w-px self-stretch bg-zinc-200 sm:block dark:bg-zinc-700" aria-hidden="true" />
-
-              <div className="flex flex-wrap items-end gap-2">
+            <div className="mt-4 border-t border-zinc-200 pt-4 dark:border-zinc-700">
+              <div className="flex flex-wrap items-end gap-x-3 gap-y-3">
                 <div>
-                  <label htmlFor="min-gap" className="mb-1 block text-xs text-zinc-500 dark:text-zinc-400">Detect chapters at pauses ≥</label>
+                  <label htmlFor="chapter-count" className={fieldLabel}>Number of chapters</label>
+                  <input
+                    id="chapter-count" type="number" min={2} step={1} value={chapterCount} disabled={isBusy}
+                    placeholder="if known" aria-describedby="silence-help"
+                    onChange={(e) => setChapterCount(e.target.value)}
+                    className={`${inputBase} !w-28 font-mono`}
+                  />
+                </div>
+                <span className="pb-2 text-sm text-zinc-500 dark:text-zinc-400">or</span>
+                {/* A number of chapters is enough by itself. */}
+                <div className={byCount ? 'opacity-50' : undefined}>
+                  <label htmlFor="min-gap" className={fieldLabel}>Pauses of at least</label>
                   <div className="flex items-center gap-2">
                     <input
-                      id="min-gap" type="number" min={0.2} step={0.1} value={minGapSec} disabled={isBusy}
-                      onChange={(e) => setMinGapSec(e.target.value)}
-                      className={`${inputBase} w-20 font-mono`}
+                      id="min-gap" type="number" min={0.2} step={0.1} value={minGapSec} disabled={isBusy || byCount}
+                      onChange={(e) => {
+                        ownSettingsRef.current = true
+                        setMinGapSec(e.target.value)
+                      }}
+                      className={`${inputBase} !w-20 font-mono`}
                     />
                     <span className="text-sm text-zinc-500 dark:text-zinc-400">sec</span>
                   </div>
                 </div>
-                <div>
-                  <label htmlFor="min-chapter" className="mb-1 block text-xs text-zinc-500 dark:text-zinc-400">Shortest chapter</label>
+                <div className={byCount ? 'opacity-50' : undefined}>
+                  <label htmlFor="min-chapter" className={fieldLabel}>Shortest chapter</label>
                   <div className="flex items-center gap-2">
                     <input
-                      id="min-chapter" type="number" min={0.1} step={0.5} value={minChapterMin} disabled={isBusy}
-                      onChange={(e) => setMinChapterMin(e.target.value)}
-                      className={`${inputBase} w-20 font-mono`}
+                      id="min-chapter" type="number" min={0.1} step={0.5} value={minChapterMin} disabled={isBusy || byCount}
+                      onChange={(e) => {
+                        ownSettingsRef.current = true
+                        setMinChapterMin(e.target.value)
+                      }}
+                      className={`${inputBase} !w-20 font-mono`}
                     />
                     <span className="text-sm text-zinc-500 dark:text-zinc-400">min</span>
                   </div>
@@ -830,17 +908,27 @@ export default function FileChapterizer() {
                   <ScanLine size={14} aria-hidden="true" /> Detect from silence
                 </button>
               </div>
+              <p id="silence-help" className="mt-3 text-xs text-zinc-500 dark:text-zinc-400">
+                Know how many chapters there are? Fill that in, and they start at the longest pauses. Otherwise every
+                pause that&apos;s long enough starts one. The first time, the whole file is scanned, which takes a while
+                for a long book; after that, other settings apply at once.
+              </p>
             </div>
-            {equalNote && (
-              <p className="mt-2 text-xs text-amber-700 dark:text-amber-400">{equalNote}</p>
-            )}
-            <p role="status" aria-live="polite"
-              className={`text-xs ${silenceNote ? 'mt-2' : ''} ${silenceNote?.found ? 'text-zinc-700 dark:text-zinc-300' : 'text-amber-700 dark:text-amber-400'}`}>
-              {silenceNote?.text}
-            </p>
+            <div className={`flex flex-wrap items-baseline gap-x-2 ${note ? 'mt-3' : ''}`}>
+              <p role="status" aria-live="polite"
+                className={`text-xs ${note?.found ? 'text-zinc-700 dark:text-zinc-300' : 'text-amber-700 dark:text-amber-400'}`}>
+                {note?.text}
+              </p>
+              {canUndo && (
+                <button type="button" onClick={undoReplace} disabled={isBusy}
+                  className="inline-flex items-center gap-1 rounded text-xs font-medium text-accent-700 underline hover:no-underline focus:outline-none focus-visible:ring-2 focus-visible:ring-accent-500 dark:text-accent-300">
+                  <Undo2 size={12} aria-hidden="true" /> Undo
+                </button>
+              )}
+            </div>
             <p className="mt-3 text-xs text-zinc-500 dark:text-zinc-400">
-              Silence detection scans the whole file, so it takes a while on long books. Nothing is made yet: check the
-              chapters below, listen where each one starts, and detect again or change them as you like.
+              Nothing is made yet: check the chapters below, listen where each one starts, and detect again or change them
+              as you like.
             </p>
           </section>
 
@@ -864,8 +952,7 @@ export default function FileChapterizer() {
                 const { rows: next, leftOut } = rowsFromMarks(list, durationMs)
                 setRows(next)
                 // The note about the chapters before (found, split, from the file) no longer fits.
-                setSilenceNote(null)
-                setEqualNote(null)
+                setNote(null)
                 return leftOut
               }}
               snapshot={() => rows}

@@ -18,13 +18,13 @@ import {
 } from './concatPlan'
 import { OWN_COVER_ARGS } from './cover'
 import { buildJobs, findShortChapters, pauseScanArgs, pickCuts, piecesPerFile, type EncodeJob } from './pieces'
-import { parseSilences } from './chapterize'
 import { humanizeFfmpegError, noteFailureStep } from './errors'
 import { mountBlobs, ownedBytes, unmount } from './files'
 import { runEncode } from './mono'
 import { decodedAudioSeconds } from './mp4Duration'
 import { probeDurationMs } from './probe'
 import { runFFmpeg } from './run'
+import { parseSilences } from './silence'
 import { MIN_MEASURED_MS } from '@/lib/format/eta'
 
 // Mutex for the singleton FFmpeg instance. Concurrent calls into the same

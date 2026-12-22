@@ -30,11 +30,11 @@ const softwareApplicationLd = {
 const FAQS = [
   {
     q: 'I have one big MP3 with no chapters — can this add them?',
-    a: 'Yes. Drop the single file and set chapter marks three ways: split evenly into a number of chapters (or one every N minutes), auto-detect chapters from the pauses in the audio, or type the times yourself. The result is one M4B with proper chapter markers.',
+    a: 'Yes. Drop the single file and set chapter marks three ways: split evenly into a number of chapters (or one every N minutes), detect chapters from the pauses in the audio (tell it how many there are, if you know), or type the times yourself. The result is one M4B with proper chapter markers.',
   },
   {
     q: 'How does "detect from silence" work?',
-    a: 'It scans the audio for quiet gaps and proposes a chapter break at each pause longer than the threshold you set, skipping pauses that would make a chapter shorter than the "Shortest chapter" length (1 minute unless you change it). Afterwards it tells you how many pauses it found and used. It reads the whole file, so it takes a while on long books, and you can always adjust the proposed chapters before converting.',
+    a: 'It scans the file for quiet gaps and starts chapters at the longest ones. If you know how many chapters there are, fill in the number. Otherwise it uses every pause that is long enough and leaves out those too close to a longer one: pauses of 3 seconds and chapters of 5 minutes or more for a file of an hour or longer, 1.5 seconds and 1 minute for a shorter one, unless you change that. Scanning takes a while for a long book, but it happens once: after that, other settings apply at once. Pauses inside a chapter can be long too, so listen where each chapter starts and correct the list before you make the M4B. Recordings with music between the chapters often have no pause there to find.',
   },
   {
     q: 'Can I use a .cue file for the chapters?',

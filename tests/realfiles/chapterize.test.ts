@@ -3,7 +3,8 @@
  * turning one long MP3 into a chaptered M4B.
  */
 import { describe, expect, it } from 'vitest'
-import { chapterizeFile, detectSilenceChapters } from '@/lib/ffmpeg/chapterize'
+import { chapterizeFile } from '@/lib/ffmpeg/chapterize'
+import { SCAN_GAP_MS, chaptersAtPauses, scanForPauses } from '@/lib/ffmpeg/silence'
 import { AZKABAN_MP3, BOOKS, FULL, HAVE_FILES, META, bookInfo, chapterMp3s, realFile } from './files'
 import { extractMetadata } from '@/lib/audio/metadata'
 
@@ -11,7 +12,8 @@ describe.skipIf(!HAVE_FILES)('chapterizeFile on real narration', () => {
   it('finds chapter breaks at real pauses and keeps them on the audio', async () => {
     const file = await realFile(FULL ? AZKABAN_MP3 : chapterMp3s(BOOKS.goblet)[0])
     const durationMs = (await extractMetadata(file)).durationMs ?? 0
-    const { starts, pauses } = await detectSilenceChapters(file, { minGapMs: 1500, durationMs })
+    const scan = await scanForPauses(file, { minGapMs: SCAN_GAP_MS, durationMs })
+    const { starts, pauses } = chaptersAtPauses(scan.pauses, durationMs, { minGapMs: 1500, minChapterMs: 60_000 })
     expect(pauses).toBeGreaterThanOrEqual(starts.length - 1)
     expect(starts[0]).toBe(0)
     starts.forEach((s, i) => {
