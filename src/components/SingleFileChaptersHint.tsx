@@ -13,11 +13,12 @@ function lengthLabel(seconds: number): string {
 }
 
 /**
- * The converter makes one chapter per file, so one long file comes out as a
- * single chapter (GitHub issue #1). When that's what's in the list, offer
- * "Add chapters", taking along the file, what the user typed, and a dropped
- * cover, so nothing has to be dropped or filled in twice. A cue sheet dropped
- * with the file goes along too, and its tracks become the chapters.
+ * The converter makes one chapter of a file without chapters inside, so one
+ * long file comes out as a single chapter (GitHub issue #1). When that's
+ * what's in the list, offer "Add chapters", taking along the file, what the
+ * user typed, and a dropped cover, so nothing has to be dropped or filled in
+ * twice. A cue sheet dropped with the file goes along too, and its tracks
+ * become the chapters.
  */
 export default function SingleFileChaptersHint() {
   const files = useConversionStore((s) => s.files)
@@ -29,9 +30,10 @@ export default function SingleFileChaptersHint() {
   const cue = useConversionStore((s) => s.cue)
   const router = useRouter()
 
-  // One file with a cue sheet (any length), or one long file.
+  // One file with a cue sheet (any length), or one long file that has no
+  // chapters of its own (with those, the list has a choice about them).
   const withCue = files.length === 1 && cue ? files[0] : null
-  const long = withCue ?? singleLongFile(files)
+  const long = withCue ?? (files[0]?.ownChapters ? null : singleLongFile(files))
   if (!long) return null
   const cueChapters = withCue && cue ? cue.sheet.chapters.length : 0
 
@@ -62,8 +64,8 @@ export default function SingleFileChaptersHint() {
             <span className="font-medium">
               This file has a cue sheet with {cueChapters} chapter{cueChapters === 1 ? '' : 's'}.
             </span>{' '}
-            Here one file becomes one chapter; Add chapters makes the M4B with the cue sheet&apos;s chapters, and
-            takes this file and what you&apos;ve filled in along.
+            They aren&apos;t used here. Add chapters makes the M4B with the cue sheet&apos;s chapters, and takes this
+            file and what you&apos;ve filled in along.
           </p>
         ) : (
           <p>

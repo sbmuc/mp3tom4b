@@ -31,7 +31,7 @@ export default function DownloadCard() {
   const reset = useConversionStore((s) => s.reset)
   const shortChapters = useConversionStore((s) => s.shortChapters)
   const keptKbps = useConversionStore((s) => s.keptKbps)
-  // Only titles, tags or the cover changed since the last M4B (ConvertButton).
+  // Only chapters, tags or the cover changed since the last M4B (ConvertButton).
   const canUpdate = useConversionStore((s) => s.lastBuild != null && s.lastBuild.key === buildKey(s.files, s.bitrate, s.mono))
   const [url, setUrl] = useState<string | null>(null)
   const [override, setOverride] = useState<string>('')
@@ -76,7 +76,7 @@ export default function DownloadCard() {
         <RotateCcw size={16} className="mt-0.5 shrink-0 text-zinc-400" aria-hidden="true" />
         <span>
           {canUpdate
-            ? 'You changed titles, tags or the cover. Update the M4B to put them on it: it takes a moment, without encoding the audio again.'
+            ? 'You changed chapters, tags or the cover. Update the M4B to put them on it: it takes a moment, without encoding the audio again.'
             : 'Your settings changed, so the previous download no longer matches. Convert again to get an updated audiobook.'}
         </span>
       </div>

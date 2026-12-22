@@ -6,6 +6,19 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 
 ---
 
+## [1.28.0] — 2026-12-22
+
+### Added
+- **The converter keeps the chapters inside your files.** A podcast episode with chapter marks, or a book saved as one MP3 or M4A, came out as a single chapter, without a word about the chapters that were lost. Now the chapters inside MP3, M4A, OGG, Opus and FLAC files go into the M4B, each where its audio is. The file list says how many a file has and opens to show and rename them, and the tools for the whole list (paste, copy, find & replace) work on them too. If you'd rather have one chapter per file, pick that above the list. You can still change your mind after converting: "Update M4B" does it without encoding again.
+
+### Changed
+- **The progress line counts files.** It says "Encoding files… (3 of 12 done)" instead of "Encoding chapters…", because a file can now hold more than one.
+
+### Fixed
+- **Podcasts with a picture for each chapter.** In an M4A like that, the player and Add chapters could read the pictures instead of the chapter titles.
+
+---
+
 ## [1.27.0] — 2026-12-22
 
 ### Added

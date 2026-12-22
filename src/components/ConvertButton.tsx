@@ -5,6 +5,7 @@ import { Loader2, Wand2, X } from 'lucide-react'
 import { trackEvent, trackFailure } from '@/lib/analytics'
 import { unreadableNow } from '@/lib/audio/validate'
 import { keptKbps } from '@/lib/audio/bitrate'
+import { bookChapters, placedChapters } from '@/lib/audio/ownChapters'
 import { resetFFmpegAfterFailure } from '@/lib/ffmpeg/client'
 import { convertToM4B } from '@/lib/ffmpeg/convert'
 import { editM4B } from '@/lib/ffmpeg/editM4b'
@@ -27,6 +28,7 @@ export default function ConvertButton() {
   const coverFile = useConversionStore((s) => s.coverFile)
   const bitrate = useConversionStore((s) => s.bitrate)
   const mono = useConversionStore((s) => s.mono)
+  const chapterMode = useConversionStore((s) => s.chapterMode)
   const progress = useConversionStore((s) => s.progress)
   const setProgress = useConversionStore((s) => s.setProgress)
   const setOutputBlob = useConversionStore((s) => s.setOutputBlob)
@@ -66,8 +68,8 @@ export default function ConvertButton() {
   const unreadableCount = files.filter((f) => f.unreadable).length
   const readableOk = unreadableCount === 0
   const isRunning = isWorking(progress.status)
-  // Same files, order, bitrate and channels as the last M4B: only titles, tags
-  // or the cover changed, and they go onto that M4B without encoding again.
+  // Same files, order, bitrate and channels as the last M4B: only chapters,
+  // tags or the cover changed, and they go onto that M4B without encoding again.
   const canUpdate = lastBuild != null && lastBuild.key === buildKey(files, bitrate, mono)
   // The form shows the year's error; this keeps a wrong one out of the file.
   const yearOk = isValidYear(metadata.year)
@@ -83,22 +85,23 @@ export default function ConvertButton() {
   if (!yearOk) missing.push('fix the year (4 digits, or empty)')
 
   /**
-   * Put the current titles, tags and cover on the last M4B: a remux with the
+   * Put the current chapters, tags and cover on the last M4B: a remux with the
    * audio copied, as the editor does, so it takes a moment instead of a
-   * whole encode. The chapter times stay those of the last M4B.
+   * whole encode. The files, and the chapters inside them, stay where they
+   * are in it.
    */
   const updateLastBuild = async (build: LastBuild) => {
     const startedAt = Date.now()
     try {
       const blob = await editM4B({
         file: new File([build.blob], 'converted.m4b', { type: 'audio/mp4' }),
-        chapters: files.map((f, i) => ({ startMs: build.starts[i] ?? 0, title: f.chapterTitle.trim() || `Chapter ${i + 1}` })),
+        chapters: placedChapters(files, chapterMode, build.placed),
         metadata,
         cover: coverFile === build.cover ? { mode: 'keep' } : coverFile ? { mode: 'replace', file: coverFile } : { mode: 'remove' },
         durationMs: build.durationMs,
         onProgress: (p) => {
           if (cancelledRef.current) return
-          setProgress(p.status === 'muxing' ? { ...p, label: 'Updating titles, tags and cover (no re-encoding)…' } : p)
+          setProgress(p.status === 'muxing' ? { ...p, label: 'Updating chapters, tags and cover (no re-encoding)…' } : p)
         },
       })
       setOutputBlob(blob)
@@ -168,8 +171,12 @@ export default function ConvertButton() {
     setShortChapters([])
     setKeptKbps(null)
     const startedAt = Date.now()
+    const chapters = bookChapters(files, chapterMode)
     const shape = {
       fileCount: files.length,
+      chapterCount: chapters.length,
+      // How many of those the files had inside them.
+      ownChapters: chapters.filter((c) => c.own !== null).length,
       bitrateKbps: bitrate,
       mono,
       audioDurationSec: Math.round(files.reduce((acc, f) => acc + (f.duration ?? 0), 0)),
@@ -181,6 +188,7 @@ export default function ConvertButton() {
         coverFile,
         bitrate,
         mono,
+        chapterMode,
         onProgress: (p) => {
           // Drop progress events that arrive after a cancel — the store already
           // reset to idle and we don't want an error flash from the dying workers.
@@ -194,7 +202,7 @@ export default function ConvertButton() {
       setLastBuild({
         blob,
         key: buildKey(files, bitrate, mono),
-        starts: result.starts,
+        placed: result.placed,
         durationMs: result.durationMs,
         cover: coverFile,
       })

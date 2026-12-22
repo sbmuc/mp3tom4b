@@ -76,6 +76,7 @@ export async function asDropped(files: File[]): Promise<AudioFile[]> {
       file,
       chapterTitle: title,
       originalChapterTitle: title,
+      ownChapters: t.ownChapters,
       duration: t.durationMs != null ? t.durationMs / 1000 : null,
       sourceBitrateKbps: t.sourceBitrateKbps,
       sourceLossless: t.sourceLossless,

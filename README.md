@@ -25,7 +25,7 @@ You don't have to take our word for it:
 ## Features
 
 - Drag-and-drop multi-file input — drop audio files and a cover image together, or a whole folder.
-- Each file becomes a chapter, in your chosen order, with editable titles.
+- Each file becomes a chapter, or keeps the chapters it has inside, in your chosen order, with editable titles.
 - Auto-fill of audiobook metadata from embedded tags, plus optional online lookup via iTunes / Open Library (only metadata leaves the browser, only on explicit click).
 - Embedded cover art (JPG / PNG / WebP), auto-resized to 1200×1200.
 - Bitrate options from 64 kbps (audiobook standard) up to 256 kbps, with a smart default and live output-size estimate.

@@ -219,6 +219,42 @@ describe('extractMetadata — failure', () => {
   })
 })
 
+describe('extractMetadata — chapters inside the file', () => {
+  const chapters = [
+    { title: 'Welcome', start: 0 },
+    { title: 'The Interview', start: 61.5 },
+  ]
+
+  it('reads the chapters from the tags', async () => {
+    parseBlobMock.mockResolvedValue({ common: {}, format: { duration: 120, chapters } } as never)
+    expect((await extractMetadata(dummyFile())).ownChapters).toEqual([
+      { startMs: 0, title: 'Welcome' },
+      { startMs: 61500, title: 'The Interview' },
+    ])
+  })
+
+  it('has none for a file without them, or with only one', async () => {
+    parseBlobMock.mockResolvedValue({ common: {}, format: { duration: 120 } } as never)
+    expect((await extractMetadata(dummyFile())).ownChapters).toBeUndefined()
+    parseBlobMock.mockResolvedValue({ common: {}, format: { duration: 120, chapters: chapters.slice(0, 1) } } as never)
+    expect((await extractMetadata(dummyFile())).ownChapters).toBeUndefined()
+  })
+
+  it('keeps the tags when the chapters can’t be read', async () => {
+    const format = {
+      duration: 120,
+      get chapters(): never {
+        throw new Error('broken chapter frame')
+      },
+    }
+    parseBlobMock.mockResolvedValue({ common: { album: 'The Hobbit' }, format } as never)
+    const result = await extractMetadata(dummyFile())
+    expect(result.ownChapters).toBeUndefined()
+    expect(result.title).toBe('The Hobbit')
+    expect(result.durationMs).toBe(120000)
+  })
+})
+
 describe('extractMetadata — date and disc', () => {
   it('reads a full date instead of only its year, and the disc number', async () => {
     parseBlobMock.mockResolvedValue({

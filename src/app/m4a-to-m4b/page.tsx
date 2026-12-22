@@ -35,7 +35,7 @@ const FAQS = [
   },
   {
     q: 'Can I just rename M4A to M4B instead of converting?',
-    a: 'Sometimes. If you have a single M4A file with no chapter markers you want to preserve, renaming works. But mp3tom4b does much more: it joins multiple M4A files into one, adds chapter markers at every file boundary, embeds cover art, and writes title/author/narrator metadata into the container. A simple rename cannot do any of that.',
+    a: 'Sometimes. A single M4A that already has its chapters, cover and tags works as an M4B once it is renamed. mp3tom4b does more: it joins multiple M4A files into one, keeps the chapters inside them and starts one at every file, embeds cover art, and writes title/author/narrator metadata into the container. A simple rename cannot do any of that.',
   },
   {
     q: 'I have M4A files from iTunes purchases. Will this work?',

@@ -503,7 +503,7 @@ test('converter: a new title goes onto the M4B without encoding again; a new ord
   await expect(page.getByText('Your audiobook is ready')).toBeVisible()
 
   await page.getByLabel('Chapter title').first().fill('Opening')
-  await expect(page.getByText(/You changed titles, tags or the cover/)).toBeVisible()
+  await expect(page.getByText(/You changed chapters, tags or the cover/)).toBeVisible()
   await page.getByRole('button', { name: 'Update M4B' }).click()
   await expect(page.getByText('Your audiobook is ready')).toBeVisible()
   await page.getByText('Preview: listen and check the chapters').click()
@@ -522,6 +522,75 @@ async function downloadedAudio(page: Page) {
   await page.getByRole('link', { name: 'Download M4B' }).click()
   return readAacConfig(readFileSync(await (await download).path()))
 }
+
+test('converter: the chapters inside the files go into the M4B, unless one per file is picked', async ({ page }) => {
+  // The converter made one chapter per file and dropped these without a word.
+  await page.goto('/')
+  await page
+    .getByLabel('Choose audio files and a cover image')
+    .setInputFiles([fixture('episode-1.mp3'), fixture('episode-2.m4a'), fixture('low-1.mp3')])
+  await expect(page.getByText(/^3 files ·/)).toBeVisible()
+  await expect(page.getByText('2 of your 3 files have chapters inside: 6 in total.')).toBeVisible()
+  await expect(page.getByLabel("Keep each file's own chapters")).toBeChecked()
+
+  // The rows show what's inside, and open to rename it.
+  const list = page.getByRole('region', { name: 'Audio file list' })
+  await expect(list.getByText('Welcome · The Interview · Goodbye')).toBeVisible()
+  await expect(list.getByLabel('Chapter title')).toHaveCount(1) // low-1.mp3
+  await list.getByRole('button', { name: '3 chapters' }).first().click()
+  const titles = list.getByRole('list', { name: 'Chapters in episode-1.mp3' }).getByLabel('Chapter title')
+  await expect(titles).toHaveCount(3)
+  await titles.nth(1).fill('The Long Interview')
+  await titles.nth(1).press('Enter')
+  await expect(titles.nth(2)).toBeFocused()
+
+  await page.getByRole('button', { name: 'Convert to M4B' }).click()
+  await expect(page.getByText('Your audiobook is ready')).toBeVisible()
+  const openPreview = () => page.getByText('Preview: listen and check the chapters').click()
+  await openPreview()
+  await expect(page.getByText('7 chapters')).toBeVisible()
+  await expect(page.getByRole('button', { name: /The Long Interview/ })).toBeVisible()
+  await expect(page.getByRole('button', { name: /Your Letters/ })).toBeVisible()
+
+  // One per file goes onto the same M4B, without a new encode.
+  await page.getByLabel('One chapter per file').check()
+  await expect(list.getByLabel('Chapter title')).toHaveCount(3)
+  await expect(page.getByText(/You changed chapters, tags or the cover/)).toBeVisible()
+  await page.getByRole('button', { name: 'Update M4B' }).click()
+  await expect(page.getByText('Your audiobook is ready')).toBeVisible()
+  await openPreview()
+  await expect(page.getByText('3 chapters')).toBeVisible()
+
+  // And back: they are where they were, the new title too.
+  await page.getByLabel("Keep each file's own chapters").check()
+  await page.getByRole('button', { name: 'Update M4B' }).click()
+  await expect(page.getByText('Your audiobook is ready')).toBeVisible()
+  await openPreview()
+  await expect(page.getByText('7 chapters')).toBeVisible()
+  await expect(page.getByRole('button', { name: /The Long Interview/ })).toBeVisible()
+})
+
+test('converter: the chapter list tools work on the chapters inside one file', async ({ page, context }) => {
+  await context.grantPermissions(['clipboard-read', 'clipboard-write'])
+  await page.goto('/')
+  await page.getByLabel('Choose audio files and a cover image').setInputFiles([fixture('episode-1.m4a')])
+  await expect(page.getByText('This file has 3 chapters inside.')).toBeVisible()
+  await page.getByRole('button', { name: 'Copy the list' }).click()
+  await expect(page.getByText('Copied 3 chapters, with their start times.')).toBeVisible()
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe('0:00:00 Welcome\n0:00:04 The Interview\n0:00:08 Goodbye')
+
+  await page.getByRole('button', { name: 'Paste a chapter list' }).click()
+  await page.getByRole('textbox', { name: 'Paste a chapter list' }).fill('First\nSecond\nThird')
+  await page.getByRole('button', { name: 'Use the titles' }).click()
+  await expect(page.getByText('First · Second · Third')).toBeVisible()
+  await page.getByRole('button', { name: 'Undo' }).click()
+  await expect(page.getByText('Welcome · The Interview · Goodbye')).toBeVisible()
+
+  // One chapter for the whole file: no list to work on.
+  await page.getByLabel('One chapter for the whole file').check()
+  await expect(page.getByRole('button', { name: 'Copy the list' })).toHaveCount(0)
+  await expect(page.getByLabel('Chapter title')).toHaveValue('Episode 1')
+})
 
 test('converter: stereo files become a mono M4B when asked, in a new encode', async ({ page }) => {
   const mono = page.getByRole('checkbox', { name: 'Mono' })

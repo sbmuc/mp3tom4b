@@ -1,5 +1,6 @@
 import { parseBlob } from 'music-metadata'
-import { readMp4Chapters, type Chapter } from './mp4Chapters'
+import type { Chapter } from './mp4Chapters'
+import { chaptersInFile, isMp4 } from './ownChapters'
 
 export type { Chapter }
 
@@ -12,24 +13,14 @@ export interface PlaybackInfo {
   chapters: Chapter[]
 }
 
-/** True when the file starts like an MP4 (`ftyp` box): M4B, M4A, MP4. */
-async function isMp4(file: Blob): Promise<boolean> {
-  const head = new Uint8Array(await file.slice(4, 8).arrayBuffer())
-  return new TextDecoder().decode(head) === 'ftyp'
-}
-
 /**
- * Tags, cover, and chapters for playback. MP4 chapters come from our own box
- * reader (see mp4Chapters.ts); MP3 chapters are ID3 `CHAP` frames, which
- * music-metadata maps to seconds. Never rejects: an unreadable file just has
- * no tags and no chapters, and the browser decides whether it plays.
+ * Tags, cover, and chapters for playback (see chaptersInFile for where those
+ * come from). Never rejects: an unreadable file just has no tags and no
+ * chapters, and the browser decides whether it plays.
  */
 export async function readPlaybackInfo(file: Blob): Promise<PlaybackInfo> {
   const mp4 = await isMp4(file).catch(() => false)
-  const [tags, mp4Chapters] = await Promise.all([
-    parseBlob(file).catch(() => null),
-    mp4 ? readMp4Chapters(file) : null,
-  ])
+  const tags = await parseBlob(file).catch(() => null)
   const common = tags?.common
   const picture = common?.picture?.[0]
 
@@ -40,11 +31,7 @@ export async function readPlaybackInfo(file: Blob): Promise<PlaybackInfo> {
     author: (common?.artist || common?.albumartist)?.trim() || undefined,
     narrator: common?.composer?.[0]?.trim() || undefined,
     cover: picture ? new Blob([new Uint8Array(picture.data)], { type: picture.format || 'image/jpeg' }) : undefined,
-    chapters:
-      mp4Chapters ??
-      (tags?.format.chapters ?? [])
-        .map((c) => ({ title: c.title.trim(), startSec: c.start }))
-        .filter((c) => Number.isFinite(c.startSec)),
+    chapters: await chaptersInFile(file, tags),
   }
 }
 

@@ -313,6 +313,7 @@ export default function DropZone() {
               file,
               chapterTitle: initialChapterTitle,
               originalChapterTitle: initialChapterTitle,
+              ownChapters: extracted.ownChapters,
               duration: durationMs != null ? durationMs / 1000 : null,
               embeddedAlbum: extracted.title,
               sourceBitrateKbps: extracted.sourceBitrateKbps,
@@ -526,7 +527,7 @@ export default function DropZone() {
           <ul className="mt-3 grid grid-cols-1 gap-2 text-xs sm:grid-cols-3">
             <li className="flex items-center gap-2">
               <Bookmark size={14} className="shrink-0 text-accent-600 dark:text-accent-400" aria-hidden="true" />
-              <span>One chapter per file, titled from the file name or its embedded title</span>
+              <span>One chapter per file, or the chapters a file already has inside</span>
             </li>
             <li className="flex items-center gap-2">
               <ImageIcon size={14} className="shrink-0 text-accent-600 dark:text-accent-400" aria-hidden="true" />

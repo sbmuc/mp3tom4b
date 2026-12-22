@@ -6,6 +6,7 @@
  * Two chapter formats exist, and ffmpeg writes both:
  * - a QuickTime chapter track: a text track the audio track points to with
  *   `tref/chap`. This is what Apple Books and iOS read, with no count limit.
+ *   A podcast with a picture per chapter points to a track of those as well.
  * - a Nero `chpl` box in `moov/udta`, capped at 255 chapters.
  * The chapter track wins when present; `chpl` is the fallback.
  *
@@ -48,6 +49,13 @@ function trackId(view: DataView, trak: Box): number | null {
   return u32(view, tkhd, view.getUint8(tkhd.start) === 1 ? 20 : 12)
 }
 
+/** Whether a track holds pictures: its handler is "vide". */
+function isPictureTrack(view: DataView, trak: Box): boolean {
+  const hdlr = path(view, trak, ['mdia', 'hdlr'])
+  // version/flags (4), a reserved word (4), then the handler
+  return hdlr != null && u32(view, hdlr, 8) === 0x76696465
+}
+
 /**
  * Locate the QuickTime chapter track's title samples. `bytes` must contain the
  * top-level `moov` box (the whole file, or just that box). Chunk offsets in the
@@ -71,7 +79,7 @@ export function chapterTrackSamples(bytes: Uint8Array): ChapterSample[] | null {
     chapterIds = chapterIds.filter((id) => id !== 0)
     const track = traks.find((t) => {
       const id = trackId(view, t)
-      return id != null && chapterIds.includes(id)
+      return id != null && chapterIds.includes(id) && !isPictureTrack(view, t)
     })
     if (!track) return null
 

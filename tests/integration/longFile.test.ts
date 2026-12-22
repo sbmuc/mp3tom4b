@@ -4,7 +4,7 @@
  * side by side (pieces.ts). Each join adds ~30 ms of near-silence, so the
  * cuts must land in pauses: this checks that the file was really cut, that
  * nothing went quiet outside the pauses, and that the chapter markers after
- * the long file still sit on the audio.
+ * the long file, and those of the chapters inside it, still sit on the audio.
  */
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 
@@ -13,7 +13,7 @@ vi.mock('@ffmpeg/util', () => ({
   fetchFile: async (f: Blob) => new Uint8Array(await f.arrayBuffer()),
 }))
 
-import { convertToM4B } from '@/lib/ffmpeg/convert'
+import { convertToM4B, type ConvertResult } from '@/lib/ffmpeg/convert'
 import { NodeFFmpeg } from './nodeFFmpeg'
 import { META, analyze, asAudioFile, expectAppleDecodes, mp3, onsetMs, toneFile, type Analysis } from './helpers'
 
@@ -21,6 +21,7 @@ const RATE = 22050
 const BLOCK_SEC = 50 // 49 s of tone, then 1 s of silence
 const BLOCKS = 30 // 25 minutes: longer than MIN_SPLIT_SEC, so it is cut
 const LONG_SEC = BLOCK_SEC * BLOCKS
+const OWN_SEC = [0, 100, 1300, 1400]
 
 /** A 25-minute "lecture": a 440 Hz tone with a one-second pause every 50 s. */
 async function lectureFile(): Promise<File> {
@@ -53,6 +54,8 @@ function quietWindows(a: Analysis, fromSec: number, toSec: number): number[] {
 describe('convertToM4B — one long file shared between workers', () => {
   let a: Analysis
   let out: Uint8Array
+  let result: ConvertResult
+  let lecture: File
   const execArgs: string[][] = []
   let restoreExec = () => {}
 
@@ -66,12 +69,14 @@ describe('convertToM4B — one long file shared between workers', () => {
     restoreExec = () => {
       NodeFFmpeg.prototype.exec = realExec
     }
+    lecture = await lectureFile()
     const files = await Promise.all(
-      [toneFile(mp3(300, RATE, 1, 5)), lectureFile(), toneFile(mp3(700, RATE, 1, 5))].map(async (f, i) =>
-        asAudioFile(await f, i),
-      ),
+      [toneFile(mp3(300, RATE, 1, 5)), lecture, toneFile(mp3(700, RATE, 1, 5))].map(async (f, i) => asAudioFile(await f, i)),
     )
-    const result = await convertToM4B({ files, metadata: META, coverFile: null, bitrate: 32 })
+    // Chapters inside the long file, each at the end of a pause: two before
+    // the first cut can be, two after the last.
+    files[1].ownChapters = OWN_SEC.map((sec) => ({ startMs: sec * 1000, title: `At ${sec} s` }))
+    result = await convertToM4B({ files, metadata: META, coverFile: null, bitrate: 32, chapterMode: 'perFile' })
     out = new Uint8Array(await result.blob.arrayBuffer())
     a = await analyze(out)
   }, 600_000)
@@ -120,5 +125,23 @@ describe('convertToM4B — one long file shared between workers', () => {
     // 46 ms at 22 kHz (the 45 ms in helpers.ts is for 44.1 kHz). The same
     // book with the long file uncut measured 48.5 ms too.
     expect(onset! - startMs).toBeLessThan((1024 / RATE) * 1000 + 10)
+  })
+
+  it('knows where the chapters inside the long file went, after the joins too', async () => {
+    const source = await analyze(new Uint8Array(await lecture.arrayBuffer()))
+    /** How long after `sec` the pause around it ends. */
+    const soundAfter = (x: Analysis, sec: number) => {
+      const pause = quietWindows(x, sec - 3, sec + 0.3)
+      return pause[pause.length - 1] - sec
+    }
+    const { ownStartsMs } = result.placed[1]
+    expect(ownStartsMs).toHaveLength(OWN_SEC.length)
+    expect(ownStartsMs[0]).toBe(result.placed[1].startMs)
+    OWN_SEC.slice(1).forEach((sec, i) => {
+      // As far before the sound as in the source, plus the encoder's usual lead.
+      const lead = soundAfter(a, ownStartsMs[i + 1] / 1000) - soundAfter(source, sec)
+      expect(lead, `chapter at ${sec} s`).toBeGreaterThan(-0.01)
+      expect(lead, `chapter at ${sec} s`).toBeLessThan(1024 / RATE + 0.01)
+    })
   })
 })

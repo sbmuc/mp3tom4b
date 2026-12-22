@@ -4,10 +4,23 @@ export type Genre = 'Audiobook' | 'Podcast' | 'Lecture' | 'Other'
 
 export type Bitrate = 32 | 48 | 64 | 96 | 128 | 192 | 256
 
+/** A chapter inside a file, as the file itself marks it (see ownChapters.ts). */
+export interface OwnChapter {
+  /** Where it starts, in ms from the start of the file; the first one at 0. */
+  startMs: number
+  /** Can be blank: some files only mark the times. */
+  title: string
+}
+
+/** What a file with chapters inside becomes: those chapters, or one like any other file. */
+export type ChapterMode = 'keep' | 'perFile'
+
 export interface AudioFile {
   id: string
   file: File
   chapterTitle: string
+  /** The chapters inside the file, when it has two or more. */
+  ownChapters?: OwnChapter[]
   /** Duration in seconds — populated after probing */
   duration: number | null
   /** Per-file `common.album` tag, captured at drop time. Used for mixed-album detection. */
@@ -90,6 +103,8 @@ export interface ExtractedMetadata {
   disc?: string
   /** Per-file embedded title — used for chapter title when present */
   chapterTitle?: string
+  /** The chapters inside the file, when it has two or more */
+  ownChapters?: OwnChapter[]
   /** Embedded cover art as a File (already wrapped from picture data) */
   coverFile?: File
   /** Duration in milliseconds, parsed from the container's format header */

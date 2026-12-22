@@ -1,3 +1,4 @@
+import type { PlacedFile } from '@/lib/audio/ownChapters'
 import type { AudioFile, Bitrate } from '@/types'
 
 /**
@@ -202,17 +203,44 @@ export function parseSegmentStarts(csv: string, count: number): number[] | null 
  * joined with `buildTimedConcatList`: the decoded lengths of the segments
  * before it, plus its offset into its own segment. Re-encoding makes every
  * segment ~20–45 ms longer, so markers kept at their source times would drift
- * further from the audio with every segment.
+ * further from the audio with every segment. Never past the end of its own
+ * segment, which can be far shorter than it was when the source is damaged.
  */
 export function remapThroughSegments(tMs: number, boundariesMs: number[], decodedSec: number[]): number {
   let j = 0
   while (j + 1 < boundariesMs.length && boundariesMs[j + 1] <= tMs) j++
   let before = 0
   for (let k = 0; k < j; k++) before += decodedSec[k] * 1000
-  return before + (tMs - boundariesMs[j])
+  return before + Math.min(tMs - boundariesMs[j], decodedSec[j] * 1000)
 }
 
 /** The decoded lengths when every one is known, else null (keep source timing). */
 export function allKnown(decodedSec: Array<number | null>): number[] | null {
   return decodedSec.every((s): s is number => s != null) ? (decodedSec as number[]) : null
+}
+
+/**
+ * Where each file's audio, and each chapter inside it, goes in the joined
+ * book. `parts` are the encoded parts in book order: which file each is from,
+ * where it starts in that file, and its decoded length. A file with a part of
+ * unknown length counts for the length it says it has.
+ */
+export function placeFiles(
+  files: Array<{ durationMs: number; ownStartsMs: number[] }>,
+  parts: Array<{ file: number; startSec: number; decodedSec: number | null }>,
+): PlacedFile[] {
+  let cursor = 0
+  return files.map(({ durationMs, ownStartsMs }, i) => {
+    const own = parts.filter((p) => p.file === i)
+    const decoded = allKnown(own.map((p) => p.decodedSec))
+    const boundaries = own.map((p) => p.startSec * 1000)
+    const startMs = cursor
+    const lengthMs = decoded ? decoded.reduce((a, b) => a + b, 0) * 1000 : durationMs
+    cursor += lengthMs
+    return {
+      startMs,
+      lengthMs,
+      ownStartsMs: ownStartsMs.map((t) => startMs + (decoded ? remapThroughSegments(t, boundaries, decoded) : t)),
+    }
+  })
 }

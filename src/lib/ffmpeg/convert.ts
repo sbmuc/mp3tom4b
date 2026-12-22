@@ -1,10 +1,10 @@
 'use client'
 
 import type { FFmpeg } from '@ffmpeg/ffmpeg'
-import type { AudioFile, Bitrate, ConversionMetadata, ConversionProgress, ShortChapter } from '@/types'
+import type { AudioFile, Bitrate, ChapterMode, ConversionMetadata, ConversionProgress, ShortChapter } from '@/types'
 import { readMoov } from '@/lib/audio/mp4Chapters'
+import { keptChapters, placedChapters, type PlacedFile } from '@/lib/audio/ownChapters'
 import { resizeCoverImage } from '@/lib/image/resize'
-import { buildChapters, buildFFMetadata, buildGlobalMetadata } from './chapters'
 import { createWorkerFFmpeg, ffmpegLoadingLabel, getFFmpeg, releaseWorkerFFmpeg } from './client'
 import { loadEngine } from './engine'
 import {
@@ -14,9 +14,11 @@ import {
   canCopyStreams,
   mayStreamCopy,
   pickEncodeTarget,
+  placeFiles,
   type EncodeTarget,
 } from './concatPlan'
 import { OWN_COVER_ARGS } from './cover'
+import { buildEditMetadata } from './editM4b'
 import { buildJobs, findShortChapters, pauseScanArgs, pickCuts, piecesPerFile, type EncodeJob } from './pieces'
 import { humanizeFfmpegError, noteFailureStep } from './errors'
 import { mountBlobs, ownedBytes, unmount } from './files'
@@ -49,8 +51,8 @@ async function withSingleton<T>(op: (ffmpeg: FFmpeg) => Promise<T>): Promise<T> 
 
 export interface ConvertResult {
   blob: Blob
-  /** Where each chapter starts in the M4B (ms), and its length: for a quick update. */
-  starts: number[]
+  /** Where each file went in the M4B, and the M4B's length: for a quick update. */
+  placed: PlacedFile[]
   durationMs: number
   /** Chapters much shorter than their files: part of the file couldn't be decoded. */
   shortChapters: ShortChapter[]
@@ -65,6 +67,8 @@ export interface ConvertOptions {
   bitrate: Bitrate
   /** Mix left and right into one channel. */
   mono?: boolean
+  /** What a file with chapters inside becomes. */
+  chapterMode?: ChapterMode
   onProgress?: (p: ConversionProgress) => void
 }
 
@@ -220,7 +224,7 @@ async function encodeJobsParallel(
   const perJob = new Array<number>(total).fill(0)
   const weights = jobs.map((j) => j.weight)
   const totalWeight = weights.reduce((a, b) => a + b, 0) || 1
-  // Jobs left per file: the label counts files (chapters), not pieces.
+  // Jobs left per file: the label counts files, not pieces.
   const jobsLeft = files.map((_, i) => jobs.filter((j) => j.file === i).length)
   let filesDone = 0
   // When each job was picked up and finished, for the pace per worker.
@@ -271,7 +275,7 @@ async function encodeJobsParallel(
     emit({
       status: 'encoding',
       percent: Math.min(80, 10 + Math.round(fraction * 70)),
-      label: `Encoding chapters… (${filesDone} of ${files.length} done)`,
+      label: `Encoding files… (${filesDone} of ${files.length} done)`,
       fraction,
       remainingMs: remainingMs(),
     })
@@ -410,7 +414,7 @@ async function copyIfCompatible(
     emit({
       status: 'encoding',
       percent: Math.min(80, 10 + Math.round(((i + 1) / files.length) * 70)),
-      label: `Copying chapters (already AAC)… (${i + 1} of ${files.length} done)`,
+      label: `Copying files (already AAC)… (${i + 1} of ${files.length} done)`,
     })
   }
   if (signatures.length === files.length && canCopyStreams(signatures)) return decodedSec
@@ -430,7 +434,7 @@ async function mountParts(parts: Blob[]): Promise<void> {
  * All processing happens in-browser via ffmpeg.wasm.
  */
 export async function convertToM4B(opts: ConvertOptions): Promise<ConvertResult> {
-  const { files, metadata, coverFile, bitrate, mono = false, onProgress } = opts
+  const { files, metadata, coverFile, bitrate, mono = false, chapterMode = 'keep', onProgress } = opts
   if (files.length === 0) throw new Error('No input files provided.')
 
   const emit = (p: ConversionProgress) => onProgress?.(p)
@@ -456,7 +460,7 @@ export async function convertToM4B(opts: ConvertOptions): Promise<ConvertResult>
     }
 
     // 1. Probe durations
-    const segments: Array<{ title: string; durationMs: number; ext: string }> = []
+    const durationsMs: number[] = []
     for (let i = 0; i < files.length; i++) {
       const f = files[i]
       const ext = fileExtension(f.file.name)
@@ -472,8 +476,7 @@ export async function convertToM4B(opts: ConvertOptions): Promise<ConvertResult>
         const probeName = `probe_${i}.${ext}`
         durationMs = await probeDurationMs(f.file, probeName)
       }
-      // A title left blank is written as "Chapter N", as the editor does.
-      segments.push({ title: f.chapterTitle.trim() || `Chapter ${i + 1}`, durationMs, ext })
+      durationsMs.push(durationMs)
     }
 
     // 2. Encode or stream-copy inputs to AAC, then register outputs for cleanup.
@@ -481,22 +484,22 @@ export async function convertToM4B(opts: ConvertOptions): Promise<ConvertResult>
     // share one codec config (no CPU cost, no quality loss); everything else
     // goes through the parallel AAC encoding workers at one common target.
     // Each part's decoded length (one part per file, or several for a long
-    // file cut into pieces), and which file each part belongs to.
+    // file cut into pieces), and which stretch of which file each part is.
     let partSec: Array<number | null> | null = null
-    let partFile: number[] = files.map((_, i) => i)
+    let stretches: Array<{ file: number; startSec: number }> = files.map((_, file) => ({ file, startSec: 0 }))
     if (mayStreamCopy(files, bitrate)) {
-      emit({ status: 'encoding', percent: 10, label: 'Copying chapters (already AAC)…' })
+      emit({ status: 'encoding', percent: 10, label: 'Copying files (already AAC)…' })
       partSec = await copyIfCompatible(files, mono, emit)
     }
     const copied = partSec != null
     if (!partSec) {
       const workers = workerCount()
-      const cuts = await planCuts(files, segments.map((s) => s.durationMs / 1000), workers, emit)
-      const jobs = buildJobs(encodeWeights(segments.map((s) => s.durationMs / 1000)), cuts)
-      emit({ status: 'encoding', percent: 10, label: 'Encoding chapters…' })
+      const cuts = await planCuts(files, durationsMs.map((ms) => ms / 1000), workers, emit)
+      const jobs = buildJobs(encodeWeights(durationsMs.map((ms) => ms / 1000)), cuts)
+      emit({ status: 'encoding', percent: 10, label: 'Encoding files…' })
       const encoded = await encodeJobsParallel(files, jobs, workers, bitrate, pickEncodeTarget(files, mono), mono, emit)
       partSec = encoded.decodedSec
-      partFile = jobs.map((j) => j.file)
+      stretches = jobs
       await mountParts(encoded.parts)
     }
     const decodedParts = partSec
@@ -510,28 +513,24 @@ export async function convertToM4B(opts: ConvertOptions): Promise<ConvertResult>
     await ffmpeg.writeFile(LIST_PATH, new TextEncoder().encode(listBody))
     tempPaths.push(LIST_PATH)
 
-    // Each file's decoded length: the sum of its parts (null if one is unknown).
-    const fileSec = files.map((_, i) => {
-      const own = decodedParts.filter((_, k) => partFile[k] === i)
-      return own.every((x): x is number => x != null) ? own.reduce((a, b) => a + b, 0) : null
-    })
-
     // 4. Chapter metadata — boundaries from the encoded parts' decoded lengths
     // (source durations are ~20–45 ms short per part, which adds up).
-    const chapters = buildChapters(
-      segments.map((s, i) => {
-        const sec = fileSec[i]
-        return { title: s.title, durationMs: sec != null ? sec * 1000 : s.durationMs }
-      }),
+    const placed = placeFiles(
+      files.map((f, i) => ({ durationMs: durationsMs[i], ownStartsMs: (f.ownChapters ?? []).map((c) => c.startMs) })),
+      stretches.map(({ file, startSec }, k) => ({ file, startSec, decodedSec: decodedParts[k] })),
     )
+    const totalMs = placed.reduce((sum, p) => sum + p.lengthMs, 0)
     // Much shorter than its file said: part of the file couldn't be decoded.
     const shortChapters = findShortChapters(
-      segments.map((s, i) => ({ title: s.title, expectedSec: s.durationMs / 1000, gotSec: fileSec[i] })),
+      files.map((f, i) => ({
+        title: (!keptChapters(f, chapterMode) && f.chapterTitle.trim()) || f.file.name,
+        expectedSec: durationsMs[i] / 1000,
+        gotSec: placed[i].lengthMs / 1000,
+      })),
     )
-    const ffmetaBody = buildFFMetadata(chapters)
-    const containerMeta = [';FFMETADATA1', ...buildGlobalMetadata(metadata)].join('\n') + '\n'
-    const ffmetaCombined = containerMeta + ffmetaBody.replace(/^;FFMETADATA1\n/, '')
-    await ffmpeg.writeFile(META_PATH, new TextEncoder().encode(ffmetaCombined))
+    // Written the way an update of this M4B writes them (see ConvertButton).
+    const ffmeta = buildEditMetadata(metadata, placedChapters(files, chapterMode, placed), totalMs)
+    await ffmpeg.writeFile(META_PATH, new TextEncoder().encode(ffmeta))
     tempPaths.push(META_PATH)
 
     // 5. Cover art, made in step 0.
@@ -562,7 +561,6 @@ export async function convertToM4B(opts: ConvertOptions): Promise<ConvertResult>
     // 'time=HH:MM:SS.cc' from log lines instead — that fires for stream-copy
     // and gives us a real progress signal during the mux step (which is
     // otherwise invisible and reads like a hang for large audiobooks).
-    const totalMuxDurationMs = chapters.length ? chapters[chapters.length - 1].endMs : 0
     const TIME_RE = /time=(\d+):(\d{2}):(\d{2})\.(\d{1,2})/
 
     const updateMuxProgress = (ratio: number) => {
@@ -579,13 +577,13 @@ export async function convertToM4B(opts: ConvertOptions): Promise<ConvertResult>
     }
     const muxLog = ({ message }: { message: string }) => {
       const m = message.match(TIME_RE)
-      if (!m || totalMuxDurationMs <= 0) return
+      if (!m || totalMs <= 0) return
       const h = Number(m[1])
       const min = Number(m[2])
       const s = Number(m[3])
       const cs = Number(m[4].padEnd(2, '0'))
       const elapsedMs = ((h * 3600 + min * 60 + s) * 100 + cs) * 10
-      const ratio = Math.max(0, Math.min(1, elapsedMs / totalMuxDurationMs))
+      const ratio = Math.max(0, Math.min(1, elapsedMs / totalMs))
       updateMuxProgress(ratio)
     }
     // Registered before the mux so a half-written output is removed if it fails.
@@ -610,7 +608,7 @@ export async function convertToM4B(opts: ConvertOptions): Promise<ConvertResult>
     const blob = new Blob([ownedBytes(data)], { type: 'audio/mp4' })
 
     emit({ status: 'done', percent: 100, label: 'Done.' })
-    return { blob, starts: chapters.map((c) => c.startMs), durationMs: totalMuxDurationMs, shortChapters, copied }
+    return { blob, placed, durationMs: totalMs, shortChapters, copied }
   } catch (err) {
     console.error('mp3tom4b conversion failed:', err)
     emit({ status: 'error', percent: 0, label: humanizeFfmpegError(err) })

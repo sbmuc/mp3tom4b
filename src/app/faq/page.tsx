@@ -56,10 +56,11 @@ const FAQS: { q: string; a: string; aNode?: ReactNode }[] = [
   },
   {
     q: 'My audiobook is one long MP3. Can it get chapters?',
-    a: 'Yes. The converter makes one chapter per file, so for one long file use Add chapters (mp3tom4b.com/add-chapters-to-mp3): put chapters at the pauses in the narration, split it every few minutes, or type the times, and it makes the M4B. If you drop a single long file on the homepage, it offers to take it there with what you have filled in.',
+    a: 'Yes. If the file has chapters inside, the converter keeps them. If not, it makes one chapter per file, so for one long file use Add chapters (mp3tom4b.com/add-chapters-to-mp3): put chapters at the pauses in the narration, split it every few minutes, or type the times, and it makes the M4B. If you drop a single long file on the homepage, it offers to take it there with what you have filled in.',
     aNode: (
       <>
-        Yes. The converter makes one chapter per file, so for one long file use{' '}
+        Yes. If the file has chapters inside, the converter keeps them. If not, it makes one chapter per file,
+        so for one long file use{' '}
         <Link href="/add-chapters-to-mp3" className="text-accent-700 underline hover:text-accent-800 dark:text-accent-400">
           Add chapters
         </Link>
@@ -68,6 +69,10 @@ const FAQS: { q: string; a: string; aNode?: ReactNode }[] = [
         have filled in.
       </>
     ),
+  },
+  {
+    q: 'My files already have chapters. Are those kept?',
+    a: 'Yes, from MP3, M4A, OGG, Opus and FLAC files, such as podcast episodes with chapter marks or a whole book in one file. The file list says how many chapters a file has, and opens to show and rename them. If you would rather have one chapter per file, pick that above the list; you can still switch after converting, without encoding again.',
   },
   {
     q: 'Can I use a .cue file for the chapters?',
