@@ -221,7 +221,7 @@ For each conversion job:
    ...
    ```
 3. **Generate ffmetadata file** in memory with chapter markers.
-4. **Re-encode each input to AAC** at the chosen bitrate (mono if source is mono, stereo otherwise), on up to three workers; a long file is cut into pieces in its pauses so the workers can share it (`src/lib/ffmpeg/pieces.ts`).
+4. **Re-encode each input to AAC** at the chosen bitrate (mono if every source is mono or the user picks mono, stereo otherwise), on up to three workers; a long file is cut into pieces in its pauses so the workers can share it (`src/lib/ffmpeg/pieces.ts`).
 5. **Concatenate AAC streams** using ffmpeg's concat demuxer.
 6. **Process cover image** — square JPEG at its own size up to 1200×1200 (never enlarged), quality 0.9 (down to 0.75 above 500 KB), copied into the M4B as is.
 7. **Mux into MP4 container** with:

@@ -20,7 +20,7 @@ export interface AudioFile {
   sourceLossless?: boolean
   /** Source sample rate in Hz, from the container header at drop time. */
   sourceSampleRate?: number
-  /** Source channel count at drop time. MP4 headers often report mono AAC as 2, so treat as a hint. */
+  /** Source channel count at drop time. 1 is certain; some mono AAC in an MP4 still says 2 (see aacConfig.ts). */
   sourceChannels?: number
   /** Source codec as music-metadata names it ("MPEG-4/AAC", "ALAC", "MPEG 1 Layer 3", …). */
   sourceCodec?: string
@@ -100,7 +100,7 @@ export interface ExtractedMetadata {
   sourceLossless?: boolean
   /** Source sample rate in Hz */
   sourceSampleRate?: number
-  /** Source channel count (a hint — see AudioFile.sourceChannels) */
+  /** Source channel count (see AudioFile.sourceChannels) */
   sourceChannels?: number
   /** Source codec name */
   sourceCodec?: string

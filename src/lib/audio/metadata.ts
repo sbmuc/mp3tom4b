@@ -1,7 +1,9 @@
 import { parseBlob } from 'music-metadata'
 import type { ExtractedMetadata, Genre } from '@/types'
+import { readAacConfig, type AacConfig } from './aacConfig'
 import { discFromTags } from './disc'
 import { countedMp3Length } from './mp3Length'
+import { readMoov } from './mp4Chapters'
 import { yearOrDateFromTags } from './year'
 
 const KNOWN_GENRES: readonly Genre[] = ['Audiobook', 'Podcast', 'Lecture', 'Other']
@@ -36,6 +38,12 @@ function nativeText(native: NativeTags | undefined, ids: string[]): string | und
     }
   }
   return undefined
+}
+
+/** What the AAC in an MP4 says of itself, where the MP4 header can be wrong (see aacConfig.ts). */
+async function aacConfigOf(file: File): Promise<AacConfig | null> {
+  const moov = await readMoov(file).catch(() => null)
+  return moov && readAacConfig(moov)
 }
 
 /**
@@ -83,10 +91,12 @@ export async function extractMetadata(file: File): Promise<ExtractedMetadata> {
         ? Math.round(format.bitrate / 1000)
         : undefined)
     const sourceLossless = typeof format.lossless === 'boolean' ? format.lossless : undefined
-    const sourceSampleRate =
-      typeof format.sampleRate === 'number' && format.sampleRate > 0 ? format.sampleRate : undefined
-    const sourceChannels =
+    const aac = format.codec === 'MPEG-4/AAC' ? await aacConfigOf(file) : null
+    // The higher of the two: either can give half the rate for HE-AAC.
+    const sourceSampleRate = Math.max(format.sampleRate ?? 0, aac?.sampleRate ?? 0) || undefined
+    const headerChannels =
       typeof format.numberOfChannels === 'number' && format.numberOfChannels > 0 ? format.numberOfChannels : undefined
+    const sourceChannels = aac?.mono ? 1 : headerChannels
     const sourceCodec = format.codec || undefined
 
     return {

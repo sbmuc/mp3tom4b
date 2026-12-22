@@ -9,8 +9,10 @@ import {
   compressShrinks,
   defaultCompressBitrate,
   keptKbps,
+  keptTrebleKHz,
   LIKELY_TOO_BIG_BYTES,
   lowSourceKbps,
+  monoTreble,
   suggestBitrate,
 } from '@/lib/audio/bitrate'
 
@@ -144,6 +146,28 @@ describe('what the encoder reaches', () => {
   })
 })
 
+describe('the treble that stays', () => {
+  it('goes by the bitrate per channel, up to half the sample rate', () => {
+    expect(keptTrebleKHz(64, { sampleRate: 44100, channels: 2 })).toBe(12.25)
+    expect(keptTrebleKHz(64, { sampleRate: 44100, channels: 1 })).toBe(17.25)
+    expect(keptTrebleKHz(32, { sampleRate: 48000, channels: 2 })).toBe(4)
+    expect(keptTrebleKHz(256, { sampleRate: 44100, channels: 1 })).toBe(22)
+    expect(keptTrebleKHz(64, { sampleRate: 22050, channels: 1 })).toBeCloseTo(11.025, 3)
+  })
+
+  it('says what mono adds at the low settings', () => {
+    expect(monoTreble(64, 44100)).toEqual({ mono: 17, stereo: 12 })
+    expect(monoTreble(48, 44100)).toEqual({ mono: 16, stereo: 8 })
+    expect(monoTreble(32, 48000)).toEqual({ mono: 12, stereo: 4 })
+    expect(monoTreble(48, 22050)).toEqual({ mono: 11, stereo: 8 })
+  })
+
+  it('says nothing where stereo keeps as much, or all there is in speech', () => {
+    expect(monoTreble(64, 22050)).toBeNull()
+    expect(monoTreble(96, 44100)).toBeNull()
+  })
+})
+
 describe('bitrateAdvice', () => {
   const mp3 = (kbps: number, rate = 44100, ch: 1 | 2 = 2) => ({ sourceBitrateKbps: kbps, sourceLossless: false, sourceSampleRate: rate, sourceChannels: ch })
 
@@ -169,6 +193,8 @@ describe('bitrateAdvice', () => {
     const wav = { sourceBitrateKbps: 706, sourceLossless: true, sourceSampleRate: 22050, sourceChannels: 2 as const }
     expect(bitrateAdvice(256, [wav])).toEqual({ reason: 'sample_rate', enough: 128, sampleRate: 22050, ceilingKbps: 112 })
     expect(bitrateAdvice(128, [wav])).toBeNull()
+    // One channel tops out a little lower.
+    expect(bitrateAdvice(256, [wav], true)).toMatchObject({ enough: 128, ceilingKbps: 100 })
   })
 
   it('names the tighter limit when both apply', () => {

@@ -21,6 +21,7 @@ import { buildJobs, findShortChapters, pauseScanArgs, pickCuts, piecesPerFile, t
 import { parseSilences } from './chapterize'
 import { humanizeFfmpegError, noteFailureStep } from './errors'
 import { mountBlobs, ownedBytes, unmount } from './files'
+import { runEncode } from './mono'
 import { decodedAudioSeconds } from './mp4Duration'
 import { probeDurationMs } from './probe'
 import { runFFmpeg } from './run'
@@ -62,6 +63,8 @@ export interface ConvertOptions {
   metadata: ConversionMetadata
   coverFile: File | null
   bitrate: Bitrate
+  /** Mix left and right into one channel. */
+  mono?: boolean
   onProgress?: (p: ConversionProgress) => void
 }
 
@@ -207,6 +210,7 @@ async function encodeJobsParallel(
   workers: number,
   bitrate: Bitrate,
   target: EncodeTarget,
+  mono: boolean,
   emit: (p: ConversionProgress) => void,
 ): Promise<{ parts: Blob[]; decodedSec: Array<number | null> }> {
   const total = jobs.length
@@ -319,15 +323,19 @@ async function encodeJobsParallel(
           )
           try {
             await tagged('encoding', () =>
-              runFFmpeg(
+              runEncode(
                 worker,
-                buildEncodeArgs({
-                  input: `${SOURCE_DIR}/${inPath}`,
-                  output: outPath,
-                  bitrate,
-                  target,
-                  trim: job.trimmed ? { startSec: job.startSec, endSec: job.endSec } : undefined,
-                }),
+                (mix) =>
+                  buildEncodeArgs({
+                    input: `${SOURCE_DIR}/${inPath}`,
+                    output: outPath,
+                    bitrate,
+                    target,
+                    trim: job.trimmed ? { startSec: job.startSec, endSec: job.endSec } : undefined,
+                    mix,
+                  }),
+                // A file that is mono already has nothing to mix.
+                mono && f.sourceChannels !== 1,
               ),
             )
           } finally {
@@ -380,28 +388,32 @@ async function probeStreamSignature(ffmpeg: FFmpeg, path: string): Promise<strin
 /**
  * Skip the re-encode for AAC .m4a inputs: the sources themselves are the
  * parts. Copy-joining is only safe when every part has the exact same codec
- * config, so each is probed; on any mismatch null tells the caller to
- * re-encode. Otherwise returns each part's decoded length in seconds.
+ * config, so each is probed; on any mismatch, or a stereo file for a mono
+ * book, null tells the caller to re-encode. Otherwise returns each part's
+ * decoded length in seconds.
  */
 async function copyIfCompatible(
   files: AudioFile[],
+  mono: boolean,
   emit: (p: ConversionProgress) => void,
 ): Promise<Array<number | null> | null> {
   const decodedSec = new Array<number | null>(files.length).fill(null)
-  const signatures = new Array<string | null>(files.length).fill(null)
+  const signatures: Array<string | null> = []
   await mountParts(files.map((f) => f.file))
   for (let i = 0; i < files.length; i++) {
     // Only the moov box is read; the audio stays where it is.
     const moov = await readMoov(files[i].file)
     decodedSec[i] = moov ? decodedAudioSeconds(moov) : null
-    signatures[i] = await withSingleton((mainFFmpeg) => probeStreamSignature(mainFFmpeg, partPath(i)))
+    const signature = await withSingleton((mainFFmpeg) => probeStreamSignature(mainFFmpeg, partPath(i)))
+    if (mono && !signature?.endsWith(', mono')) break
+    signatures.push(signature)
     emit({
       status: 'encoding',
       percent: Math.min(80, 10 + Math.round(((i + 1) / files.length) * 70)),
       label: `Copying chapters (already AAC)… (${i + 1} of ${files.length} done)`,
     })
   }
-  if (canCopyStreams(signatures)) return decodedSec
+  if (signatures.length === files.length && canCopyStreams(signatures)) return decodedSec
   await withSingleton((mainFFmpeg) => unmount(mainFFmpeg, PARTS_DIR))
   return null
 }
@@ -418,7 +430,7 @@ async function mountParts(parts: Blob[]): Promise<void> {
  * All processing happens in-browser via ffmpeg.wasm.
  */
 export async function convertToM4B(opts: ConvertOptions): Promise<ConvertResult> {
-  const { files, metadata, coverFile, bitrate, onProgress } = opts
+  const { files, metadata, coverFile, bitrate, mono = false, onProgress } = opts
   if (files.length === 0) throw new Error('No input files provided.')
 
   const emit = (p: ConversionProgress) => onProgress?.(p)
@@ -474,7 +486,7 @@ export async function convertToM4B(opts: ConvertOptions): Promise<ConvertResult>
     let partFile: number[] = files.map((_, i) => i)
     if (mayStreamCopy(files, bitrate)) {
       emit({ status: 'encoding', percent: 10, label: 'Copying chapters (already AAC)…' })
-      partSec = await copyIfCompatible(files, emit)
+      partSec = await copyIfCompatible(files, mono, emit)
     }
     const copied = partSec != null
     if (!partSec) {
@@ -482,7 +494,7 @@ export async function convertToM4B(opts: ConvertOptions): Promise<ConvertResult>
       const cuts = await planCuts(files, segments.map((s) => s.durationMs / 1000), workers, emit)
       const jobs = buildJobs(encodeWeights(segments.map((s) => s.durationMs / 1000)), cuts)
       emit({ status: 'encoding', percent: 10, label: 'Encoding chapters…' })
-      const encoded = await encodeJobsParallel(files, jobs, workers, bitrate, pickEncodeTarget(files), emit)
+      const encoded = await encodeJobsParallel(files, jobs, workers, bitrate, pickEncodeTarget(files, mono), mono, emit)
       partSec = encoded.decodedSec
       partFile = jobs.map((j) => j.file)
       await mountParts(encoded.parts)

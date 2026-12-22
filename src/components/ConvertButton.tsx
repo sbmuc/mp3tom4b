@@ -26,6 +26,7 @@ export default function ConvertButton() {
   const metadata = useConversionStore((s) => s.metadata)
   const coverFile = useConversionStore((s) => s.coverFile)
   const bitrate = useConversionStore((s) => s.bitrate)
+  const mono = useConversionStore((s) => s.mono)
   const progress = useConversionStore((s) => s.progress)
   const setProgress = useConversionStore((s) => s.setProgress)
   const setOutputBlob = useConversionStore((s) => s.setOutputBlob)
@@ -65,9 +66,9 @@ export default function ConvertButton() {
   const unreadableCount = files.filter((f) => f.unreadable).length
   const readableOk = unreadableCount === 0
   const isRunning = isWorking(progress.status)
-  // Same files, order and bitrate as the last M4B: only titles, tags or the
-  // cover changed, and they go onto that M4B without encoding again.
-  const canUpdate = lastBuild != null && lastBuild.key === buildKey(files, bitrate)
+  // Same files, order, bitrate and channels as the last M4B: only titles, tags
+  // or the cover changed, and they go onto that M4B without encoding again.
+  const canUpdate = lastBuild != null && lastBuild.key === buildKey(files, bitrate, mono)
   // The form shows the year's error; this keeps a wrong one out of the file.
   const yearOk = isValidYear(metadata.year)
   const invalid = !filesOk || !titleOk || !authorOk || !readableOk || !yearOk
@@ -170,6 +171,7 @@ export default function ConvertButton() {
     const shape = {
       fileCount: files.length,
       bitrateKbps: bitrate,
+      mono,
       audioDurationSec: Math.round(files.reduce((acc, f) => acc + (f.duration ?? 0), 0)),
     }
     try {
@@ -178,6 +180,7 @@ export default function ConvertButton() {
         metadata,
         coverFile,
         bitrate,
+        mono,
         onProgress: (p) => {
           // Drop progress events that arrive after a cancel — the store already
           // reset to idle and we don't want an error flash from the dying workers.
@@ -190,7 +193,7 @@ export default function ConvertButton() {
       setKeptKbps(result.copied ? keptKbps(files) : null)
       setLastBuild({
         blob,
-        key: buildKey(files, bitrate),
+        key: buildKey(files, bitrate, mono),
         starts: result.starts,
         durationMs: result.durationMs,
         cover: coverFile,

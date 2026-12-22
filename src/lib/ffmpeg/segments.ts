@@ -2,8 +2,8 @@
 
 import { createWorkerFFmpeg, releaseWorkerFFmpeg } from './client'
 import { mountBlobs, takeBytes, unmount } from './files'
+import { runEncode } from './mono'
 import { decodedAudioSeconds } from './mp4Duration'
-import { runFFmpeg } from './run'
 
 const SOURCE_DIR = '/mnt_segment'
 
@@ -26,7 +26,9 @@ export async function encodeSegmentsInWorkers(
   segments: Blob[],
   o: {
     ext: string
-    args: (input: string, output: string) => string[]
+    /** `mix`: the filter that makes one channel of the source's, when `mono`. */
+    args: (input: string, output: string, mix?: string) => string[]
+    mono: boolean
     onProgress: (doneFraction: number, completed: number) => void
   },
 ): Promise<{ parts: Blob[]; decodedSec: Array<number | null> }> {
@@ -70,7 +72,7 @@ export async function encodeSegmentsInWorkers(
         try {
           await mountBlobs(worker, SOURCE_DIR, [{ name: input, data: segments[idx] }])
           try {
-            await runFFmpeg(worker, o.args(`${SOURCE_DIR}/${input}`, output))
+            await runEncode(worker, (mix) => o.args(`${SOURCE_DIR}/${input}`, output, mix), o.mono)
           } finally {
             await unmount(worker, SOURCE_DIR)
           }

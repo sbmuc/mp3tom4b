@@ -17,6 +17,7 @@ import {
 } from '@/lib/audio/bitrate'
 import { mayStreamCopy, pickEncodeTarget } from '@/lib/ffmpeg/concatPlan'
 import type { Bitrate } from '@/types'
+import MonoOption from '@/components/MonoOption'
 import TooLongWarning from '@/components/TooLongWarning'
 
 interface Option {
@@ -52,6 +53,8 @@ function adviceText(a: BitrateAdvice, mixed: boolean): string {
 export default function BitrateSelector() {
   const bitrate = useConversionStore((s) => s.bitrate)
   const setBitrate = useConversionStore((s) => s.setBitrate)
+  const mono = useConversionStore((s) => s.mono)
+  const setMono = useConversionStore((s) => s.setMono)
   const bitrateUserTouched = useConversionStore((s) => s.bitrateUserTouched)
   const files = useConversionStore((s) => s.files)
   const totalSeconds = files.reduce((acc, f) => acc + (f.duration ?? 0), 0)
@@ -99,18 +102,21 @@ export default function BitrateSelector() {
   // The size at what the encoder really reaches: at 22 kHz, 256 kbps comes
   // out at about 110, and the estimate was three times too big.
   const readable = files.filter((f) => !f.unreadable)
-  const target = pickEncodeTarget(readable)
+  const target = pickEncodeTarget(readable, mono)
   const actualKbps = effectiveKbps(bitrate, target)
   // AAC files at about this bitrate or below are joined as they are
   // (convert.ts), so the M4B keeps their bitrate, not the one picked: say so,
   // and size it at theirs (issue #32).
-  const copying = mayStreamCopy(readable, bitrate)
+  const joinable = mayStreamCopy(readable, bitrate)
+  // Nothing to mix in a set of mono files; any other is encoded for mono.
+  const canMix = pickEncodeTarget(readable).channels === 2
+  const copying = joinable && !(mono && canMix)
   const copyKbps = copying ? keptKbps(readable) : null
   const shownKbps = copyKbps ?? actualKbps
   const estimatedBytes = totalSeconds > 0 ? estimateOutputBytes(totalSeconds, shownKbps) : 0
   const estimateLabel = formatEstimatedSize(estimatedBytes)
   // Copied, a higher setting doesn't make the M4B bigger, which the advice would say.
-  const advice = copying ? null : bitrateAdvice(bitrate, readable)
+  const advice = copying ? null : bitrateAdvice(bitrate, readable, mono)
   // Too long to put together at any bitrate: said instead of "too big", whose
   // advice (a lower bitrate) wouldn't help.
   const tooLong = totalSeconds > LIKELY_TOO_LONG_SEC
@@ -171,6 +177,16 @@ export default function BitrateSelector() {
           </span>
         )}
       </div>
+
+      {canMix && (
+        <MonoOption
+          checked={mono}
+          onChange={setMono}
+          bitrate={bitrate}
+          sampleRate={target.sampleRate}
+          joinedAsIs={joinable}
+        />
+      )}
 
       {tooBig && (
         <div

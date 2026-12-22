@@ -129,6 +129,38 @@ export function effectiveKbps(bitrate: Bitrate, target: EncodeTarget): number {
   return Math.min(bitrate, aacCeilingKbps(target))
 }
 
+// The highest tone ffmpeg's AAC encoder keeps, by the kbps each channel gets:
+// measured with the shipped core on pink noise at 44.1 and 48 kHz (Dec 2026).
+// Everything above it is left out.
+const TREBLE_KHZ: ReadonlyArray<[kbpsPerChannel: number, kHz: number]> = [
+  [16, 4],
+  [24, 7.75],
+  [32, 12.25],
+  [48, 16],
+  [64, 17.25],
+  [96, 19.5],
+  [128, 22],
+]
+
+/** The highest tone (kHz) an M4B keeps at this bitrate, sample rate and channel count. */
+export function keptTrebleKHz(bitrate: Bitrate, target: EncodeTarget): number {
+  let highest = 0
+  for (const [kbpsPerChannel, kHz] of TREBLE_KHZ) if (kbpsPerChannel <= bitrate / target.channels) highest = kHz
+  return Math.min(highest, target.sampleRate / 2000)
+}
+
+/**
+ * What a mono M4B keeps that a stereo one of the same size doesn't: the highest
+ * tone of each, in whole kHz. Null when they keep about as much, and above 64
+ * kbps, where stereo already keeps all there is in speech.
+ */
+export function monoTreble(bitrate: Bitrate, sampleRate: number): { mono: number; stereo: number } | null {
+  if (bitrate > 64) return null
+  const mono = Math.round(keptTrebleKHz(bitrate, { sampleRate, channels: 1 }))
+  const stereo = Math.round(keptTrebleKHz(bitrate, { sampleRate, channels: 2 }))
+  return mono > stereo ? { mono, stereo } : null
+}
+
 export interface BitrateAdvice {
   /** What stops a higher setting from helping. */
   reason: 'source' | 'sample_rate'
@@ -152,9 +184,10 @@ export interface BitrateAdvice {
 export function bitrateAdvice(
   bitrate: Bitrate,
   files: Pick<AudioFile, 'sourceBitrateKbps' | 'sourceLossless' | 'sourceSampleRate' | 'sourceChannels'>[],
+  mono = false,
 ): BitrateAdvice | null {
   if (files.length === 0) return null
-  const target = pickEncodeTarget(files)
+  const target = pickEncodeTarget(files, mono)
   const ceilingKbps = aacCeilingKbps(target)
   const enoughForRate = atLeast(ceilingKbps)
 

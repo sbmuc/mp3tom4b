@@ -122,6 +122,10 @@ const FAQS: { q: string; a: string; aNode?: ReactNode }[] = [
     a: 'There are three reasons. If your files are AAC already (.m4a) at about the bitrate you picked or below it, they\'re joined as they are, without re-encoding: much faster, and nothing is lost. The M4B then keeps their bitrate, for example 48 or 70 kbps when you picked 64, and the tool says so before and after converting. When it does encode, the AAC encoder aims at an average: it spends more on busy passages and less on quiet ones, so the result lands a few kbps over or under (64 kbps usually comes out at about 65). Pauses of total digital silence, which many audiobooks have after noise removal, cost it almost nothing, so a book with a lot of them comes out 10 to 20% lower, for example 55 kbps when you picked 64. The speech still gets the full bitrate; the file is just smaller. And audio with a low sample rate can\'t use a high bitrate: at 22 kHz the encoder tops out at about 100 kbps, so 128 kbps gives about 90 to 100. The tool says this before you convert, with the size the M4B will really be.',
   },
   {
+    q: 'Should my audiobook be mono or stereo?',
+    a: 'Mono, if one person reads it. In stereo, two channels share the bitrate; in mono, the voice gets all of it. At 64 kbps a stereo M4B keeps high tones up to about 12 kHz and a mono one up to about 17 kHz, and at 48 kbps that\'s 8 against 16 kHz. The file is about the same size either way. From 96 kbps up, stereo has room enough too. Keep stereo for a full-cast recording, or a book with music and sound effects, where left and right really differ. For files with two channels, the converter, the compressor and Add chapters have a "Mono" option under the bitrate. It\'s off until you tick it.',
+  },
+  {
     q: 'Is mp3tom4b really free?',
     a: 'Yes. It\'s free forever, no ads, no account required, no file size limits beyond what your browser can handle. The tool has no paid tier. If it\'s saved you time and you\'d like to support the hosting costs, you can optionally buy me a coffee, but it\'s never required and the tool works identically either way.',
     aNode: (

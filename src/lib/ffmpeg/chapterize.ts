@@ -18,6 +18,7 @@ import { buildEditMetadata, readOtherTags, type EditChapter } from './editM4b'
 import { mountBlobs, ownedBytes, takeBlob, unmount } from './files'
 import { parseM4bProbe } from './probeM4b'
 import { buildMergeMuxArgs } from './mergeM4b'
+import { runEncode } from './mono'
 import { encodeConcurrency, encodeSegmentsInWorkers } from './segments'
 import { oneAtATime } from './serial'
 import { resizeCoverImage } from '@/lib/image/resize'
@@ -221,6 +222,8 @@ export function buildChapterizeArgs(o: {
   metaPath: string
   bitrate: Bitrate
   output: string
+  /** The filter that makes one channel of the source's (mono.ts). */
+  mix?: string
 }): string[] {
   const args = ['-hide_banner', '-i', o.input]
   if (o.coverPath) args.push('-i', o.coverPath)
@@ -232,6 +235,7 @@ export function buildChapterizeArgs(o: {
   args.push(
     '-map_metadata', String(metaIdx),
     '-map_chapters', String(metaIdx),
+    ...(o.mix ? ['-af', o.mix] : []),
     '-c:a', 'aac',
     '-b:a', `${o.bitrate}k`,
     '-metadata', 'media_type=2',
@@ -244,8 +248,9 @@ export function buildChapterizeArgs(o: {
 }
 
 /** ffmpeg args to re-encode one already-split segment to AAC. Pure. */
-export function buildSegmentEncodeArgs(o: { input: string; output: string; bitrate: Bitrate }): string[] {
-  return ['-hide_banner', '-i', o.input, '-vn', '-c:a', 'aac', '-b:a', `${o.bitrate}k`, o.output]
+export function buildSegmentEncodeArgs(o: { input: string; output: string; bitrate: Bitrate; mix?: string }): string[] {
+  const mix = o.mix ? ['-af', o.mix] : []
+  return ['-hide_banner', '-i', o.input, '-vn', ...mix, '-c:a', 'aac', '-b:a', `${o.bitrate}k`, o.output]
 }
 
 function fileExtension(name: string): string {
@@ -346,6 +351,8 @@ export interface ChapterizeOptions {
   metadata: ConversionMetadata
   cover: { mode: ChapterizeCoverMode; file?: File | null }
   bitrate: Bitrate
+  /** Mix left and right into one channel. */
+  mono?: boolean
   durationMs: number
   onProgress?: (p: ConversionProgress) => void
 }
@@ -401,7 +408,7 @@ async function deleteQuietly(ffmpeg: FFmpeg, path: string): Promise<void> {
  * metadata, and cover. Short files use a single serial re-encode. All in-browser.
  */
 export async function chapterizeFile(opts: ChapterizeOptions): Promise<Blob> {
-  const { file, metadata, cover, bitrate, onProgress } = opts
+  const { file, metadata, cover, bitrate, mono = false, onProgress } = opts
   const emit = (p: ConversionProgress) => onProgress?.(p)
 
   emit({ status: 'loading-ffmpeg', percent: 2, label: ffmpegLoadingLabel() })
@@ -502,7 +509,8 @@ export async function chapterizeFile(opts: ChapterizeOptions): Promise<Blob> {
       step = 'encoding'
       const { parts, decodedSec } = await encodeSegmentsInWorkers(segments, {
         ext: segExt,
-        args: (input, output) => buildSegmentEncodeArgs({ input, output, bitrate }),
+        args: (input, output, mix) => buildSegmentEncodeArgs({ input, output, bitrate, mix }),
+        mono,
         onProgress: (fraction, done) =>
           emit({
             status: 'encoding',
@@ -559,7 +567,11 @@ export async function chapterizeFile(opts: ChapterizeOptions): Promise<Blob> {
     ffmpeg.on('progress', onProg)
     ffmpeg.on('log', onLog)
     try {
-      await runFFmpeg(ffmpeg, buildChapterizeArgs({ input: inputPath, coverPath, metaPath: META_PATH, bitrate, output: OUTPUT_PATH }))
+      await runEncode(
+        ffmpeg,
+        (mix) => buildChapterizeArgs({ input: inputPath, coverPath, metaPath: META_PATH, bitrate, output: OUTPUT_PATH, mix }),
+        mono,
+      )
     } finally {
       ffmpeg.off('progress', onProg)
       ffmpeg.off('log', onLog)

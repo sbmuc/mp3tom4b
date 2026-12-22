@@ -39,6 +39,7 @@ import OutputPreview from '@/components/OutputPreview'
 import ToolError from '@/components/ToolError'
 import DropPrompt from '@/components/DropPrompt'
 import EditResultButton from '@/components/EditResultButton'
+import MonoOption from '@/components/MonoOption'
 import TooLongWarning from '@/components/TooLongWarning'
 
 const ACCEPTED_EXTENSIONS = ['.m4b', '.m4a']
@@ -74,6 +75,7 @@ export default function M4bCompressor() {
   const [inputError, setInputError] = useState<string | null>(null)
 
   const [bitrate, setBitrate] = useState<Bitrate>(64)
+  const [mono, setMono] = useState(false)
   const [progress, setProgress] = useState<ConversionProgress>(idleProgress)
   const [outputBlob, setOutputBlob] = useState<Blob | null>(null)
   const [downloadUrl, setDownloadUrl] = useState<string | null>(null)
@@ -126,6 +128,7 @@ export default function M4bCompressor() {
     setOutputBlob(null)
     setProbe(null)
     setTags(null)
+    setMono(false)
     setFile(candidate)
     setProbing(true)
 
@@ -156,6 +159,7 @@ export default function M4bCompressor() {
     // Sent with the result either way, so a failure shows how big the book was.
     const shape = {
       bitrateKbps: bitrate,
+      mono,
       chapterCount: probe.chapterCount,
       audioDurationSec: Math.round((probe.durationMs ?? 0) / 1000),
       inputMb: Math.round((file.size / (1024 * 1024)) * 10) / 10,
@@ -164,6 +168,7 @@ export default function M4bCompressor() {
       const blob = await compressM4B({
         file,
         bitrate,
+        mono,
         hasCover: probe.hasCover,
         durationMs: probe.durationMs ?? undefined,
         onProgress: (p) => {
@@ -199,6 +204,7 @@ export default function M4bCompressor() {
     setProgress(idleProgress)
     setOutputBlob(null)
     setBitrate(64)
+    setMono(false)
   }
 
   const durationSec = (probe?.durationMs ?? 0) / 1000
@@ -355,6 +361,10 @@ export default function M4bCompressor() {
                 </span>
               )}
             </div>
+
+            {probe.channelLayout !== 'mono' && (
+              <MonoOption checked={mono} onChange={setMono} bitrate={bitrate} sampleRate={probe.sampleRate ?? 44100} />
+            )}
 
             {wontShrink && (
               <p

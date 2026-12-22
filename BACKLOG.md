@@ -31,7 +31,6 @@ Larger UX improvements that don't fit in quick-fix territory.
 
 ### Conversion experience
 - **"Continue from where you left off"** recovery if browser crashes mid-conversion. Stores progress in IndexedDB.
-- **"Force mono" option in the M4B compressor** — downmix stereo to mono so very low bitrates (e.g. 32–48 kbps) still sound clean for pure narration. The compressor shipped without it (at a fixed bitrate, output size is already independent of channel count).
 
 ### UI / design
 - **Mobile experience improvements** — beyond "this works best on desktop." Make tablet usable end-to-end.

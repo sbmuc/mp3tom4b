@@ -71,6 +71,20 @@ export function longToneFile(specs: ToneSpec[], format: ToneSpec['format'] = 'mp
 }
 
 /**
+ * A file with its own sound in each channel, written as ffmpeg expressions of
+ * the time t: tone(440) and tone(660), or the same tone upside down.
+ */
+export function channelsFile(channels: string[], format: ToneSpec['format'], o: { sec?: number; kbps?: number } = {}): Promise<File> {
+  return render(
+    ['-f', 'lavfi', '-i', `aevalsrc=${channels.join('|')}:s=44100:d=${o.sec ?? 3}`, ...codecArgs({ format, kbps: o.kbps })],
+    format,
+    `Channels ${seq}.${format}`,
+  )
+}
+/** A tone at a quarter of full scale, for channelsFile. */
+export const tone = (hz: number) => `sin(2*PI*${hz}*t)/4`
+
+/**
  * A VBR MP3 without a length header: 10 s of silence, then 20 s of noise.
  * Estimated from its first (silent, small) frames, it seems far longer.
  */
@@ -164,6 +178,19 @@ export async function analyze(m4b: Uint8Array): Promise<Analysis> {
   // 'Aborted()' is emscripten's normal end-of-run line, not a decode error
   const decodeErrors = dec.log.filter((l) => l.trim() && l.trim() !== 'Aborted()')
   return { decodeErrors, pcm, rate, stream, cover, chapters, tags }
+}
+
+/** How loud the audio is between two moments: RMS, 1 = full scale (`tone` is 0.177). */
+export function loudness(a: Analysis, fromMs: number, toMs: number): number {
+  const samples = a.pcm.subarray(Math.round((fromMs / 1000) * a.rate), Math.round((toMs / 1000) * a.rate))
+  return Math.sqrt(samples.reduce((sum, s) => sum + s * s, 0) / samples.length) / 32768
+}
+
+/** How strong one tone is in it, 1 = a tone at full scale. */
+export function toneLevel(a: Analysis, hz: number, fromMs: number, toMs: number): number {
+  const from = Math.round((fromMs / 1000) * a.rate)
+  const n = Math.round(((toMs - fromMs) / 1000) * a.rate)
+  return (2 * Math.sqrt(goertzel(a, from, n, hz))) / n / 32768
 }
 
 /** Frequency from zero crossings — exact enough for a pure tone. */

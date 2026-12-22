@@ -177,6 +177,24 @@ export async function makeFixtures(): Promise<void> {
     await make([...tone(300 + n * 100).map((x) => x.replace('duration=3', 'duration=8')), '-c:a', 'aac', '-b:a', '48k', '-f', 'mp4'], `aac-${n}.m4a`)
   }
 
+  // Something else in each channel: the tools offer mono for these, and not
+  // for the others, whose tones are mono.
+  const stereo = (left: number, right: number, sec: number) => [
+    '-f', 'lavfi', '-i', `aevalsrc=sin(2*PI*${left}*t)/4|sin(2*PI*${right}*t)/4:s=44100:d=${sec}`,
+  ]
+  for (const n of [1, 2]) {
+    await make(
+      [...stereo(300 + n * 100, 500 + n * 100, 8), '-c:a', 'libmp3lame', '-b:a', '128k',
+        '-metadata', `title=Side ${n}`, '-metadata', 'artist=E2E Author', '-metadata', 'album=Stereo Book'],
+      `stereo-${n}.mp3`,
+    )
+  }
+  await ff.writeFile('meta.txt', META('Stereo Book'))
+  await make(
+    [...stereo(440, 660, 40), '-i', 'meta.txt', '-map', '0:a', '-map_metadata', '1', '-map_chapters', '1', '-c:a', 'aac', '-b:a', '128k', '-f', 'mp4'],
+    'stereo-book.m4b',
+  )
+
   // Files with their audio scrambled and their header intact: they open, and
   // encoding them fails (most of it can't be decoded). The M4A is 128 kbps so
   // the converter encodes it instead of copying it.
