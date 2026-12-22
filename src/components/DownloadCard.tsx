@@ -32,7 +32,7 @@ export default function DownloadCard() {
   const shortChapters = useConversionStore((s) => s.shortChapters)
   const keptKbps = useConversionStore((s) => s.keptKbps)
   // Only titles, tags or the cover changed since the last M4B (ConvertButton).
-  const canUpdate = useConversionStore((s) => s.lastBuild != null && s.lastBuild.key === buildKey(s.files, s.bitrate))
+  const canUpdate = useConversionStore((s) => s.lastBuild != null && s.lastBuild.key === buildKey(s.files, s.bitrate, s.mono))
   const [url, setUrl] = useState<string | null>(null)
   const [override, setOverride] = useState<string>('')
   const [downloaded, setDownloaded] = useState(false)

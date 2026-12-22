@@ -30,18 +30,18 @@ function sameOrder(a: AudioFile[], b: AudioFile[]): boolean {
 
 /**
  * What an encoded M4B depends on: which files, in which order, at which
- * bitrate. While this stays the same, titles, tags and the cover can be put
- * on the last M4B without encoding again (see LastBuild).
+ * bitrate, mono or not. While this stays the same, titles, tags and the cover
+ * can be put on the last M4B without encoding again (see LastBuild).
  */
-export function buildKey(files: Pick<AudioFile, 'id'>[], bitrate: Bitrate): string {
-  return `${files.map((f) => f.id).join('|')}@${bitrate}`
+export function buildKey(files: Pick<AudioFile, 'id'>[], bitrate: Bitrate, mono: boolean): string {
+  return `${files.map((f) => f.id).join('|')}@${bitrate}${mono ? ' mono' : ''}`
 }
 
 /**
  * The last M4B the converter made. Editing a title, a tag or the cover used
  * to throw the result away and start the whole encode again; with this the
  * change goes onto the M4B in a quick remux (no re-encode). It is dropped as
- * soon as the files, their order or the bitrate change, so a big book doesn't
+ * soon as the files, their order or the encoding change, so a big book doesn't
  * stay in memory for an encode that can't use it.
  */
 export interface LastBuild {
@@ -112,6 +112,9 @@ interface ConversionStore {
   setBitrate: (bitrate: Bitrate) => void
   /** Apply the smart-bitrate rule based on the current files and genre. No-op if user has touched bitrate. */
   applySmartBitrate: () => void
+  /** Mix left and right into one channel. */
+  mono: boolean
+  setMono: (mono: boolean) => void
 
   /** True once the user has clicked Convert at least once. Surfaces form errors
    *  that were hidden until the first submit attempt. Resets with `reset()`. */
@@ -304,6 +307,8 @@ export const useConversionStore = create<ConversionStore>((set) => ({
       if (next === state.bitrate) return {}
       return { bitrate: next, outputBlob: null, lastBuild: null }
     }),
+  mono: false,
+  setMono: (mono) => set((state) => (mono === state.mono ? {} : { mono, outputBlob: null, lastBuild: null })),
 
   submitAttempted: false,
   setSubmitAttempted: (v) => set({ submitAttempted: v }),
@@ -348,6 +353,7 @@ export const useConversionStore = create<ConversionStore>((set) => ({
       coverSource: null,
       bitrate: DEFAULT_BITRATE,
       bitrateUserTouched: false,
+      mono: false,
       submitAttempted: false,
       progress: defaultProgress,
       outputBlob: null,

@@ -54,7 +54,7 @@ export default function PrivacyPage() {
       <p className="mt-2">
         We count anonymous page views with Vercel Analytics. With Umami we count, per tool,
         whether a conversion finished or failed, with figures like the number of files, the
-        bitrate, the length of the audiobook, the output size, how long it took and, when it
+        bitrate, whether you picked mono, the length of the audiobook, the output size, how long it took and, when it
         failed, the type of the input file (such as MP3), the kind of error (for example &ldquo;out of memory&rdquo;), the encoder&apos;s
         error code, the step it stopped at (such as &ldquo;encoding&rdquo;) and the browser&apos;s
         name for the error (such as &ldquo;RangeError&rdquo;), from a fixed list. We also count

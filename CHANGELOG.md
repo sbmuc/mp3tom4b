@@ -6,6 +6,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 
 ---
 
+## [1.26.0] — 2026-12-22
+
+### Added
+- **Mono, for books read by one voice.** The converter, the compressor and Add chapters have a new "Mono" option under the bitrate. It mixes left and right into one channel, so a low bitrate goes further: at 64 kbps a stereo M4B keeps high tones up to about 12 kHz and a mono one up to about 17 kHz, and at 48 kbps that's 8 against 16 kHz. The file stays about the same size, and encoding is faster. The option says what mono gains at the bitrate you picked. It's off until you tick it, because music and full-cast recordings use the difference between left and right, and it's only there for files that have two channels. A recording whose channels would cancel each other out, as one with a miswired right channel does, is noticed and mixed the right way, so it never comes out silent.
+
+### Fixed
+- **M4A files are read for what they really hold.** The header of an M4A says "stereo" for mono files too, and gives half the real sample rate for some HE-AAC files (a format for low bitrates). When the converter had to encode such a file, the M4B lost high tones for nothing. It now goes by the settings of the audio itself.
+
+---
+
 ## [1.25.6] — 2026-12-20
 
 ### Fixed

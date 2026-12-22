@@ -8,6 +8,7 @@ import { allKnown, buildTimedConcatList, copySegmentExtension, parseSegmentStart
 import { COVER_CODEC_ARGS } from './cover'
 import { humanizeFfmpegError, noteFailureStep, type FailureStep } from './errors'
 import { mountBlobs, ownedBytes, takeBlob, unmount } from './files'
+import { runEncode } from './mono'
 import { encodeConcurrency, encodeSegmentsInWorkers } from './segments'
 import { parseChapters, type Chapter } from './splitChapters'
 import { runFFmpeg } from './run'
@@ -30,6 +31,8 @@ const encName = (i: number) => `enc_${String(i).padStart(3, '0')}.m4a`
 export interface CompressOptions {
   file: File
   bitrate: Bitrate
+  /** Mix left and right into one channel. */
+  mono?: boolean
   /** Whether the source has an embedded cover (mjpeg attached_pic) to preserve. */
   hasCover: boolean
   /** Total duration in ms, from the probe — used for log-based progress. */
@@ -42,6 +45,8 @@ export interface CompressArgsOptions {
   output: string
   bitrate: Bitrate
   hasCover: boolean
+  /** The filter that makes one channel of the source's (mono.ts). */
+  mix?: string
 }
 
 /**
@@ -50,12 +55,13 @@ export interface CompressArgsOptions {
  * through unchanged. Used for chapterless files and single-core devices. Pure.
  */
 export function buildCompressArgs(opts: CompressArgsOptions): string[] {
-  const { input, output, bitrate, hasCover } = opts
+  const { input, output, bitrate, hasCover, mix } = opts
   const args = [
     '-hide_banner',
     '-i', input,
     '-map', '0:a',
     '-map', '0:v?',
+    ...(mix ? ['-af', mix] : []),
     '-c:a', 'aac',
     '-b:a', `${bitrate}k`,
     '-c:v', 'copy',
@@ -89,8 +95,9 @@ export function buildSegmentTimes(chapters: Chapter[]): string {
 }
 
 /** ffmpeg args to re-encode one already-split segment to AAC. Pure. */
-export function buildSegmentEncodeArgs(o: { input: string; output: string; bitrate: Bitrate }): string[] {
-  return ['-hide_banner', '-i', o.input, '-vn', '-c:a', 'aac', '-b:a', `${o.bitrate}k`, o.output]
+export function buildSegmentEncodeArgs(o: { input: string; output: string; bitrate: Bitrate; mix?: string }): string[] {
+  const mix = o.mix ? ['-af', o.mix] : []
+  return ['-hide_banner', '-i', o.input, '-vn', ...mix, '-c:a', 'aac', '-b:a', `${o.bitrate}k`, o.output]
 }
 
 /**
@@ -138,7 +145,7 @@ const TIME_RE = /time=(\d+):(\d{2}):(\d{2})\.(\d{1,2})/
  * All in-browser; the file is never uploaded.
  */
 export async function compressM4B(opts: CompressOptions): Promise<Blob> {
-  const { file, bitrate, hasCover, durationMs, onProgress } = opts
+  const { file, bitrate, mono = false, hasCover, durationMs, onProgress } = opts
   const emit = (p: ConversionProgress) => onProgress?.(p)
 
   emit({ status: 'loading-ffmpeg', percent: 2, label: ffmpegLoadingLabel() })
@@ -210,7 +217,8 @@ export async function compressM4B(opts: CompressOptions): Promise<Blob> {
       step = 'encoding'
       const { parts, decodedSec } = await encodeSegmentsInWorkers(segments, {
         ext: SEG_EXT,
-        args: (input, output) => buildSegmentEncodeArgs({ input, output, bitrate }),
+        args: (input, output, mix) => buildSegmentEncodeArgs({ input, output, bitrate, mix }),
+        mono,
         onProgress: (fraction, done) =>
           emit({
             status: 'encoding',
@@ -275,7 +283,11 @@ export async function compressM4B(opts: CompressOptions): Promise<Blob> {
     ffmpeg.on('log', onLog)
     step = 'encoding'
     try {
-      await runFFmpeg(ffmpeg, buildCompressArgs({ input: inputPath, output: OUTPUT_PATH, bitrate, hasCover }))
+      await runEncode(
+        ffmpeg,
+        (mix) => buildCompressArgs({ input: inputPath, output: OUTPUT_PATH, bitrate, hasCover, mix }),
+        mono,
+      )
     } finally {
       ffmpeg.off('progress', onProg)
       ffmpeg.off('log', onLog)

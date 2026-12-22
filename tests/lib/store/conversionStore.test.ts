@@ -48,7 +48,7 @@ describe('keeping the last M4B for a quick update', () => {
       originalChapterTitle: name,
       duration: 10,
     }) as import('@/types').AudioFile
-  const build = () => ({ blob: new Blob([new Uint8Array([1])]), key: buildKey(store().files, store().bitrate), starts: [0, 10_000], durationMs: 20_000, cover: null })
+  const build = () => ({ blob: new Blob([new Uint8Array([1])]), key: buildKey(store().files, store().bitrate, store().mono), starts: [0, 10_000], durationMs: 20_000, cover: null })
 
   beforeEach(() => {
     store().reset()
@@ -63,12 +63,19 @@ describe('keeping the last M4B for a quick update', () => {
     store().setCoverFile(image('picked.jpg'))
     expect(store().outputBlob).toBeNull()
     expect(store().lastBuild).not.toBeNull()
-    expect(store().lastBuild?.key).toBe(buildKey(store().files, store().bitrate))
+    expect(store().lastBuild?.key).toBe(buildKey(store().files, store().bitrate, store().mono))
   })
 
-  it('lets it go when the files, their order or the bitrate change', () => {
+  it('lets it go when the files, their order, the bitrate or mono change', () => {
     store().setBitrate(96)
     expect(store().lastBuild).toBeNull()
+    store().setLastBuild(build())
+    store().setOutputBlob(new Blob([new Uint8Array([1])]))
+    store().setMono(false) // as it was
+    expect(store().lastBuild).not.toBeNull()
+    store().setMono(true)
+    expect(store().lastBuild).toBeNull()
+    expect(store().outputBlob).toBeNull()
     store().setLastBuild(build())
     store().removeFile('b.mp3')
     expect(store().lastBuild).toBeNull()
@@ -96,9 +103,16 @@ describe('keeping the last M4B for a quick update', () => {
     expect(store().files).toBe(before)
   })
 
-  it('keys a build by the files, their order and the bitrate', () => {
-    expect(buildKey([{ id: 'a' }, { id: 'b' }], 64)).not.toBe(buildKey([{ id: 'b' }, { id: 'a' }], 64))
-    expect(buildKey([{ id: 'a' }], 64)).not.toBe(buildKey([{ id: 'a' }], 96))
+  it('keys a build by the files, their order, the bitrate and mono', () => {
+    expect(buildKey([{ id: 'a' }, { id: 'b' }], 64, false)).not.toBe(buildKey([{ id: 'b' }, { id: 'a' }], 64, false))
+    expect(buildKey([{ id: 'a' }], 64, false)).not.toBe(buildKey([{ id: 'a' }], 96, false))
+    expect(buildKey([{ id: 'a' }], 64, false)).not.toBe(buildKey([{ id: 'a' }], 64, true))
+  })
+
+  it('starts over in stereo', () => {
+    store().setMono(true)
+    store().reset()
+    expect(store().mono).toBe(false)
   })
 })
 
@@ -119,7 +133,7 @@ describe('several chapter titles at once', () => {
 
   it('renames the files named, keeps the rest, and keeps the last M4B for a quick update', () => {
     store().setOutputBlob(new Blob([new Uint8Array([1])]))
-    store().setLastBuild({ blob: new Blob([new Uint8Array([1])]), key: buildKey(store().files, store().bitrate), starts: [0, 10_000, 20_000], durationMs: 30_000, cover: null })
+    store().setLastBuild({ blob: new Blob([new Uint8Array([1])]), key: buildKey(store().files, store().bitrate, store().mono), starts: [0, 10_000, 20_000], durationMs: 30_000, cover: null })
     store().setChapterTitles({ 'a.mp3': 'One', 'c.mp3': 'Three' })
     expect(store().files.map((f) => f.chapterTitle)).toEqual(['One', 'b.mp3', 'Three'])
     expect(store().outputBlob).toBeNull()

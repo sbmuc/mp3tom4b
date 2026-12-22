@@ -18,19 +18,20 @@ const AAC_SAMPLE_RATES = [8000, 11025, 12000, 16000, 22050, 24000, 32000, 44100,
 
 /**
  * One sample rate + channel count for every encoded part: the highest source
- * rate (snapped up to a standard AAC rate, capped at 48 kHz), mono only when
- * every source is mono. MP4 headers often report mono AAC as 2 channels, so an
- * all-M4A mono set may come out stereo — that costs a little efficiency, never
- * correctness, because every part still gets the same explicit target.
+ * rate (snapped up to a standard AAC rate, capped at 48 kHz), mono when asked
+ * for (`mono`) or when every source is known to be mono, stereo otherwise.
  */
-export function pickEncodeTarget(files: Pick<AudioFile, 'sourceSampleRate' | 'sourceChannels'>[]): EncodeTarget {
+export function pickEncodeTarget(
+  files: Pick<AudioFile, 'sourceSampleRate' | 'sourceChannels'>[],
+  mono = false,
+): EncodeTarget {
   const rates = files
     .map((f) => f.sourceSampleRate)
     .filter((r): r is number => typeof r === 'number' && Number.isFinite(r) && r > 0)
   const highest = rates.length ? Math.max(...rates) : 44100
   const sampleRate = AAC_SAMPLE_RATES.find((r) => r >= highest) ?? 48000
   const allMono = files.length > 0 && files.every((f) => f.sourceChannels === 1)
-  return { sampleRate, channels: allMono ? 1 : 2 }
+  return { sampleRate, channels: mono || allMono ? 1 : 2 }
 }
 
 /**
@@ -40,6 +41,7 @@ export function pickEncodeTarget(files: Pick<AudioFile, 'sourceSampleRate' | 'so
  * not an input seek: the decoder runs from the start (about 2500 times
  * faster than real time), so the cut is exact to the sample, also in a VBR
  * MP3 where seeking is approximate, and the MP3 bit reservoir is intact.
+ * `mix` is the filter that makes one channel of the source's (mono.ts).
  */
 export function buildEncodeArgs(o: {
   input: string
@@ -47,18 +49,19 @@ export function buildEncodeArgs(o: {
   bitrate: Bitrate
   target: EncodeTarget
   trim?: { startSec: number; endSec: number | null }
+  mix?: string
 }): string[] {
-  const trim = o.trim
-    ? [
-        '-af',
-        `atrim=start=${o.trim.startSec.toFixed(6)}${o.trim.endSec != null ? `:end=${o.trim.endSec.toFixed(6)}` : ''},asetpts=PTS-STARTPTS`,
-      ]
-    : []
+  const filters: string[] = []
+  if (o.trim) {
+    const end = o.trim.endSec != null ? `:end=${o.trim.endSec.toFixed(6)}` : ''
+    filters.push(`atrim=start=${o.trim.startSec.toFixed(6)}${end}`, 'asetpts=PTS-STARTPTS')
+  }
+  if (o.mix) filters.push(o.mix)
   return [
     '-hide_banner',
     '-i', o.input,
     '-vn',
-    ...trim,
+    ...(filters.length > 0 ? ['-af', filters.join(',')] : []),
     '-c:a', 'aac',
     '-b:a', `${o.bitrate}k`,
     '-ar', String(o.target.sampleRate),

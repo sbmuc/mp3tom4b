@@ -48,7 +48,7 @@ const FAQS = [
   },
   {
     q: 'What bitrate should I use for an audiobook?',
-    a: '64 kbps is the usual audiobook bitrate and the default here. Use 96 kbps if the recording has music or effects you want to preserve, and 128 kbps only if you have a specific reason: it doubles the file size for no real benefit on narration.',
+    a: '64 kbps is the usual audiobook bitrate and the default here. Use 96 kbps if the recording has music or effects you want to preserve, and 128 kbps only if you have a specific reason: it doubles the file size for no real benefit on narration. Is the book in stereo and read by one voice? Then tick "Mono" as well: the file is about the same size and keeps more of the high tones, most of all at 32 and 48 kbps.',
   },
   {
     q: 'I already have a single .m4b file — can I shrink it directly?',

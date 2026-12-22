@@ -48,3 +48,15 @@ export function path(view: DataView, from: Box, types: string[]): Box | null {
   }
   return box
 }
+
+/** The first sound track (a `trak` whose handler is "soun"), or null. */
+export function soundTrack(view: DataView, moov: Box): Box | null {
+  for (const trak of readBoxes(view, moov.start, moov.end)) {
+    if (trak.type !== 'trak') continue
+    const hdlr = path(view, trak, ['mdia', 'hdlr'])
+    // hdlr: version/flags (4) + pre_defined (4) + handler_type (4)
+    if (!hdlr || hdlr.start + 12 > hdlr.end) continue
+    if (view.getUint32(hdlr.start + 8) === 0x736f756e /* 'soun' */) return trak
+  }
+  return null
+}

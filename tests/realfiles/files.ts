@@ -128,6 +128,15 @@ export const audioStream = (m4b: Blob) => streamOf(m4b, 'Audio')
 /** The embedded cover, e.g. "mjpeg (Baseline) …, 1200x1200 …, attached pic". */
 export const coverStream = (m4b: Blob) => streamOf(m4b, 'Video')
 
+/** The average level of the audio in dB, over all its channels. */
+export async function meanVolume(audio: Blob): Promise<number> {
+  const ff = await (tools ??= NodeFFmpeg.create())
+  await ff.writeFile('probe.audio', new Uint8Array(await audio.arrayBuffer()))
+  const { log } = await ff.run(['-i', 'probe.audio', '-vn', '-af', 'volumedetect', '-f', 'null', '-'])
+  await ff.deleteFile('probe.audio')
+  return parseFloat(log.join('\n').match(/mean_volume: (-?[\d.]+) dB/)?.[1] ?? 'NaN')
+}
+
 /** The book's embedded cover image as a file, as it's stored. */
 export async function coverImage(m4b: Blob): Promise<File> {
   const ff = await (tools ??= NodeFFmpeg.create())

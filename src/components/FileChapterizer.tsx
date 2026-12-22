@@ -61,6 +61,7 @@ import OutputPreview from '@/components/OutputPreview'
 import WhereToListen from '@/components/WhereToListen'
 import ToolError from '@/components/ToolError'
 import DropPrompt from '@/components/DropPrompt'
+import MonoOption from '@/components/MonoOption'
 import EditResultButton from '@/components/EditResultButton'
 import TooLongWarning from '@/components/TooLongWarning'
 
@@ -157,6 +158,9 @@ export default function FileChapterizer() {
   const [bitrate, setBitrate] = useState<Bitrate>(64)
   // The file's own bitrate when it is lossy at 48 kbps or less.
   const [lowSource, setLowSource] = useState<number | null>(null)
+  const [mono, setMono] = useState(false)
+  // What the file's audio is, for the mono option.
+  const [source, setSource] = useState<{ channels?: number; sampleRate?: number }>({})
 
   // Generators
   const [equalValue, setEqualValue] = useState('10')
@@ -297,6 +301,8 @@ export default function FileChapterizer() {
     setDurationMs(0)
     setBitrate(64)
     setLowSource(null)
+    setMono(false)
+    setSource({})
     setEqualNote(null)
     setSilenceNote(null)
     setCoverMode('keep')
@@ -437,6 +443,8 @@ export default function FileChapterizer() {
       const low = lowSourceKbps([meta])
       setLowSource(low)
       setBitrate(low != null ? suggestBitrate({ files: [meta], genre: 'Audiobook' }) : 64)
+      setMono(false)
+      setSource({ channels: meta.sourceChannels, sampleRate: meta.sourceSampleRate })
     } catch (err) {
       setInputError(readFailureMessage(err, UNREADABLE_AUDIO))
       if (taken) {
@@ -631,6 +639,7 @@ export default function FileChapterizer() {
         metadata,
         cover: { mode: coverMode, file: coverMode === 'replace' ? replaceFile : originalCoverFile },
         bitrate,
+        mono,
         durationMs,
         onProgress: (p) => {
           if (!cancelledRef.current) setProgress(p)
@@ -640,6 +649,7 @@ export default function FileChapterizer() {
       trackEvent('file_chapterized', {
         chapterCount: chapters.length,
         bitrate,
+        mono,
         hasDescription: metadata.description.trim() !== '',
         hasSeries: metadata.series.trim() !== '',
         elapsedSec: Math.round((Date.now() - startedAt) / 1000),
@@ -653,6 +663,7 @@ export default function FileChapterizer() {
           inputMb: Math.round((file.size / (1024 * 1024)) * 10) / 10,
           inputFormat: audioFormatOf(file.name),
           bitrateKbps: bitrate,
+          mono,
           elapsedSec: Math.round((Date.now() - startedAt) / 1000),
         })
         resetFFmpegAfterFailure()
@@ -1061,6 +1072,9 @@ export default function FileChapterizer() {
                   ? `Your file is ${lowSource} kbps, so ${bitrate} kbps keeps everything in it.`
                   : '64 kbps is the audiobook standard.'}
               </p>
+              {source.channels !== 1 && (
+                <MonoOption checked={mono} onChange={setMono} bitrate={bitrate} sampleRate={source.sampleRate ?? 44100} />
+              )}
             </div>
             <TooLongWarning durationSec={durationMs / 1000} />
           </section>

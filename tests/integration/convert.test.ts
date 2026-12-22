@@ -129,10 +129,10 @@ describe('convertToM4B — AAC .m4a inputs', () => {
     expectAppleDecodes(out, total(specs))
   })
 
-  it('re-encodes mono + stereo AAC even though the tags claim both are stereo', async () => {
+  it('re-encodes mono + stereo AAC instead of joining them', async () => {
     const specs = [m4a(440, 64), m4a(880, 64, 1), m4a(660, 64)]
     const { out, labels, files } = await convert(specs, { bitrate: 64 })
-    expect(files[1].sourceChannels).toBe(2) // the music-metadata quirk this guards against
+    expect(files.map((f) => f.sourceChannels)).toEqual([2, 1, 2])
     expect(labels.some((l) => l.startsWith('Encoding chapters'))).toBe(true)
     const a = await analyze(out)
     expect(a.decodeErrors).toEqual([])

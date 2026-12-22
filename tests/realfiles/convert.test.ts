@@ -4,7 +4,9 @@
  */
 import { describe, expect, it } from 'vitest'
 import { convertToM4B } from '@/lib/ffmpeg/convert'
-import { BOOKS, FULL, HAVE_FILES, META, asDropped, audioStream, bookInfo, chapterMp3s, expectChaptersMatchSources, realFile } from './files'
+import {
+  BOOKS, FULL, HAVE_FILES, META, asDropped, audioStream, bookInfo, chapterMp3s, expectChaptersMatchSources, meanVolume, realFile,
+} from './files'
 
 const pick = (paths: string[], n: number) => (FULL ? paths : paths.slice(0, n))
 
@@ -18,6 +20,14 @@ describe.skipIf(!HAVE_FILES)('convertToM4B on real MP3 rips', () => {
     expectChaptersMatchSources(book, files)
     expect(await audioStream(out)).toMatch(/^aac \(LC\).*44100 Hz, stereo/)
     expect(book.title).toBe(META.title)
+  })
+
+  it('Goblet of Fire in mono: one channel, as loud as the rip', async () => {
+    const files = await asDropped([await realFile(chapterMp3s(BOOKS.goblet)[1])])
+    const { blob: out } = await convertToM4B({ files, metadata: META, coverFile: null, bitrate: 64, mono: true })
+    expectChaptersMatchSources(await bookInfo(out), files)
+    expect(await audioStream(out)).toMatch(/44100 Hz, mono/)
+    expect(Math.abs((await meanVolume(out)) - (await meanVolume(files[0].file)))).toBeLessThan(0.5)
   })
 
   it('Order of the Phoenix (22 kHz mono, no title tags, track tags out of order): order and titles from the filenames', async () => {

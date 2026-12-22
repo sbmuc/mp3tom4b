@@ -35,6 +35,10 @@ describe('pickEncodeTarget', () => {
     expect(pickEncodeTarget([{ sourceChannels: 1 }, {}]).channels).toBe(2)
   })
 
+  it('goes mono when asked for, whatever the sources are', () => {
+    expect(pickEncodeTarget([{ sourceSampleRate: 44100, sourceChannels: 2 }], true)).toEqual({ sampleRate: 44100, channels: 1 })
+  })
+
   it('caps hi-res sources at 48 kHz and snaps odd rates up to a standard one', () => {
     expect(pickEncodeTarget([{ sourceSampleRate: 96000 }]).sampleRate).toBe(48000)
     expect(pickEncodeTarget([{ sourceSampleRate: 37800 }]).sampleRate).toBe(44100)
@@ -49,6 +53,18 @@ describe('buildEncodeArgs', () => {
   it('pins sample rate and channels on every part', () => {
     const args = buildEncodeArgs({ input: 'in.mp3', output: 'enc_0.m4a', bitrate: 64, target: { sampleRate: 48000, channels: 1 } })
     expect(args).toEqual(['-hide_banner', '-i', 'in.mp3', '-vn', '-c:a', 'aac', '-b:a', '64k', '-ar', '48000', '-ac', '1', 'enc_0.m4a'])
+  })
+
+  it('trims first and then mixes, in one filter chain', () => {
+    const o = { input: 'in.mp3', output: 'enc_0.m4a', bitrate: 64, target: { sampleRate: 44100, channels: 1 } } as const
+    const filters = (args: string[]) => args.filter((_, i) => args[i - 1] === '-af')
+    expect(filters(buildEncodeArgs({ ...o, mix: 'mix' }))).toEqual(['mix'])
+    expect(filters(buildEncodeArgs({ ...o, trim: { startSec: 5, endSec: 7.5 }, mix: 'mix' }))).toEqual([
+      'atrim=start=5.000000:end=7.500000,asetpts=PTS-STARTPTS,mix',
+    ])
+    expect(filters(buildEncodeArgs({ ...o, trim: { startSec: 5, endSec: null } }))).toEqual([
+      'atrim=start=5.000000,asetpts=PTS-STARTPTS',
+    ])
   })
 })
 

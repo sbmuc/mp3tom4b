@@ -5,7 +5,8 @@
  * Node tests can't: bundling of the ffmpeg worker, headers, browser APIs.
  */
 import { copyFileSync, readFileSync, unlinkSync } from 'node:fs'
-import { expect, test as base } from '@playwright/test'
+import { expect, test as base, type Page } from '@playwright/test'
+import { readAacConfig } from '../src/lib/audio/aacConfig'
 import { fixture } from './fixtures'
 
 const test = base.extend<{ consoleErrors: string[] }>({
@@ -480,6 +481,65 @@ test('converter: a new title goes onto the M4B without encoding again; a new ord
   await expect(page.getByText('Your audiobook is ready')).toHaveCount(0)
   await expect(page.getByText(/Your settings changed/)).toBeVisible()
   await expect(page.getByRole('button', { name: 'Convert to M4B' })).toBeVisible()
+})
+
+/** What the audio in the finished M4B is, from the downloaded file itself. */
+async function downloadedAudio(page: Page) {
+  const download = page.waitForEvent('download')
+  await page.getByRole('link', { name: 'Download M4B' }).click()
+  return readAacConfig(readFileSync(await (await download).path()))
+}
+
+test('converter: stereo files become a mono M4B when asked, in a new encode', async ({ page }) => {
+  const mono = page.getByRole('checkbox', { name: 'Mono' })
+  const files = page.getByLabel('Choose audio files and a cover image')
+  await page.goto('/')
+  // Nothing to mix in files that are mono already.
+  await files.setInputFiles(fixture('chapter-1.mp3'))
+  await expect(page.getByText(/^1 file ·/)).toBeVisible()
+  await expect(mono).toHaveCount(0)
+  await page.locator('[data-remove-file]').click()
+
+  await files.setInputFiles([fixture('stereo-1.mp3'), fixture('stereo-2.mp3')])
+  await expect(page.getByText(/^2 files ·/)).toBeVisible()
+  await expect(mono).not.toBeChecked()
+  await expect(
+    page.getByText(/mono is the better use of 64 kbps: it keeps high tones up to about 17 kHz, where stereo stops at about 12 kHz/),
+  ).toBeVisible()
+  await page.locator('#md-title').fill('Stereo Book')
+  await page.locator('#md-author').fill('E2E Author')
+  await page.getByRole('button', { name: 'Convert to M4B' }).click()
+  await expect(page.getByText('Your audiobook is ready')).toBeVisible()
+  expect(await downloadedAudio(page)).toEqual({ mono: false, sampleRate: 44100 })
+
+  // The M4B that's there is stereo: it can't be updated into a mono one.
+  await mono.check()
+  await expect(page.getByText('Your audiobook is ready')).toHaveCount(0)
+  await page.getByRole('button', { name: 'Convert to M4B' }).click()
+  await expect(page.getByText('Your audiobook is ready')).toBeVisible()
+  expect(await downloadedAudio(page)).toEqual({ mono: true, sampleRate: 44100 })
+})
+
+test('compressor and add chapters: a stereo book becomes mono when asked', async ({ page }) => {
+  const mono = page.getByRole('checkbox', { name: 'Mono' })
+  await page.goto('/compress-m4b')
+  await page.getByLabel('Choose an M4B to compress').setInputFiles(fixture('stereo-book.m4b'))
+  await mono.check()
+  await page.getByRole('button', { name: 'Compress M4B' }).click()
+  await expect(page.getByText('Your compressed audiobook is ready')).toBeVisible()
+  expect(await downloadedAudio(page)).toEqual({ mono: true, sampleRate: 44100 })
+
+  await page.goto('/compress-m4b')
+  await page.getByLabel('Choose an M4B to compress').setInputFiles(fixture('book.m4b'))
+  await expect(page.getByRole('button', { name: 'Compress M4B' })).toBeEnabled()
+  await expect(mono).toHaveCount(0) // it is mono already
+
+  await page.goto('/add-chapters-to-mp3')
+  await page.getByLabel('Choose an audio file to add chapters to').setInputFiles(fixture('stereo-book.m4b'))
+  await mono.check()
+  await page.getByRole('button', { name: 'Create chaptered M4B' }).click()
+  await expect(page.getByText('Your chaptered audiobook is ready')).toBeVisible()
+  expect(await downloadedAudio(page)).toEqual({ mono: true, sampleRate: 44100 })
 })
 
 test('converter: AAC, WMA and AIFF files convert too', async ({ page }) => {
