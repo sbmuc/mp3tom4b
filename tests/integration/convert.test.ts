@@ -121,8 +121,8 @@ describe('convertToM4B — AAC .m4a inputs', () => {
   it('copies matching AAC at the chosen bitrate instead of re-encoding', async () => {
     const specs = [m4a(440, 64), m4a(880, 64), m4a(660, 64)]
     const { out, labels } = await convert(specs, { bitrate: 64 })
-    expect(labels.some((l) => l.startsWith('Copying chapters'))).toBe(true)
-    expect(labels.some((l) => l.startsWith('Encoding chapters'))).toBe(false)
+    expect(labels.some((l) => l.startsWith('Copying files'))).toBe(true)
+    expect(labels.some((l) => l.startsWith('Encoding files'))).toBe(false)
     const a = await analyze(out)
     expect(a.decodeErrors).toEqual([])
     expectChaptersMatchAudio(a, specs)
@@ -133,7 +133,7 @@ describe('convertToM4B — AAC .m4a inputs', () => {
     const specs = [m4a(440, 64), m4a(880, 64, 1), m4a(660, 64)]
     const { out, labels, files } = await convert(specs, { bitrate: 64 })
     expect(files.map((f) => f.sourceChannels)).toEqual([2, 1, 2])
-    expect(labels.some((l) => l.startsWith('Encoding chapters'))).toBe(true)
+    expect(labels.some((l) => l.startsWith('Encoding files'))).toBe(true)
     const a = await analyze(out)
     expect(a.decodeErrors).toEqual([])
     expectChaptersMatchAudio(a, specs)
@@ -143,7 +143,7 @@ describe('convertToM4B — AAC .m4a inputs', () => {
   it('re-encodes AAC above the chosen bitrate, so the size estimate holds', async () => {
     const specs = [m4a(440, 160), m4a(880, 160)]
     const { out, labels } = await convert(specs, { bitrate: 64 })
-    expect(labels.some((l) => l.startsWith('Encoding chapters'))).toBe(true)
+    expect(labels.some((l) => l.startsWith('Encoding files'))).toBe(true)
     // 6 s at 64 kbps ≈ 48 KB of audio; the 160 kbps sources are ~120 KB
     expect(out.byteLength).toBeLessThan(75_000)
   })
@@ -229,7 +229,7 @@ describe('convertToM4B — a partly damaged file', () => {
     const files = await Promise.all([mp3(440), mp3(880)].map(async (s, i) => asAudioFile(await toneFile(s), i)))
     const result = await convertToM4B({ files, metadata: META, coverFile: null, bitrate: 64 })
     expect(result.shortChapters).toEqual([])
-    expect(result.starts).toHaveLength(2)
-    expect(result.starts[0]).toBe(0)
+    expect(result.placed).toHaveLength(2)
+    expect(result.placed[0].startMs).toBe(0)
   })
 })

@@ -17,24 +17,30 @@ import {
 import { ArrowDownAZ, ArrowDownZA } from 'lucide-react'
 import { useConversionStore } from '@/lib/store/conversionStore'
 import { formatBytes } from '@/lib/audio/format'
+import { bookChapters, keptChapters, type BookChapter } from '@/lib/audio/ownChapters'
 import { SORT_INSTRUCTIONS, sortAnnouncements } from '@/lib/a11y/sortAnnouncements'
 import type { AudioFile } from '@/types'
+import ChapterModeChoice from './ChapterModeChoice'
 import ChapterTools, { type ToolChapter } from './ChapterTools'
 import FileListItem from './FileListItem'
 
 /**
- * Each file is a chapter; where it starts is known once every file's length
- * is. In whole seconds: the M4B's own chapter marks come from the encoded
- * audio and land a little off the files' lengths anyway.
+ * Where each chapter starts in the book, known once every file's length is.
+ * In whole seconds: the M4B's own chapter marks come from the encoded audio
+ * and land a little off the files' lengths anyway.
  */
-function fileChapters(files: AudioFile[]): ToolChapter[] {
+function toolChapters(files: AudioFile[], chapters: BookChapter[]): ToolChapter[] {
   const known = files.every((f) => f.duration != null)
+  const fileStarts: number[] = []
   let at = 0
-  return files.map((f) => {
-    const startMs = known ? Math.floor(at) * 1000 : null
+  for (const f of files) {
+    fileStarts.push(at)
     at += f.duration ?? 0
-    return { title: f.chapterTitle, startMs }
-  })
+  }
+  return chapters.map((c) => ({
+    title: c.title,
+    startMs: known ? Math.floor(fileStarts[c.file] + c.startMs / 1000) * 1000 : null,
+  }))
 }
 
 const SORT_LABEL = {
@@ -49,6 +55,7 @@ export default function FileList() {
   const sortDirection = useConversionStore((s) => s.sortDirection)
   const setSortDirection = useConversionStore((s) => s.setSortDirection)
   const setChapterTitles = useConversionStore((s) => s.setChapterTitles)
+  const chapterMode = useConversionStore((s) => s.chapterMode)
   const busy = useConversionStore((s) => s.progress.status !== 'idle' && s.progress.status !== 'done' && s.progress.status !== 'error')
 
   const sensors = useSensors(
@@ -60,6 +67,8 @@ export default function FileList() {
 
   const totalBytes = files.reduce((sum, f) => sum + f.file.size, 0)
   const showSortControls = files.length >= 2
+  const chapters = bookChapters(files, chapterMode)
+  const someKept = chapters.some((c) => c.own !== null)
 
   const handleDragEnd = (event: DragEndEvent) => {
     const { active, over } = event
@@ -128,12 +137,14 @@ export default function FileList() {
         )}
       </div>
 
-      {files.length >= 2 && (
+      <ChapterModeChoice disabled={busy} />
+
+      {chapters.length >= 2 && (
         <ChapterTools<Record<string, string>>
           idPrefix="convert-chapters"
-          chapters={fileChapters(files)}
-          onTitles={(titles) => setChapterTitles(Object.fromEntries(files.map((f, i) => [f.id, titles[i] ?? f.chapterTitle])))}
-          snapshot={() => Object.fromEntries(files.map((f) => [f.id, f.chapterTitle]))}
+          chapters={toolChapters(files, chapters)}
+          onTitles={(titles) => setChapterTitles(Object.fromEntries(chapters.map((c, i) => [c.id, titles[i] ?? c.title])))}
+          snapshot={() => Object.fromEntries(chapters.map((c) => [c.id, c.title]))}
           restore={setChapterTitles}
           disabled={busy}
         />
@@ -148,7 +159,8 @@ export default function FileList() {
             files.map((f) => f.id),
             (id) => {
               const f = files.find((x) => x.id === id)
-              return f ? f.chapterTitle.trim() || f.file.name : 'The chapter'
+              if (!f) return 'The chapter'
+              return (!keptChapters(f, chapterMode) && f.chapterTitle.trim()) || f.file.name
             },
           ),
           screenReaderInstructions: SORT_INSTRUCTIONS,
@@ -157,14 +169,20 @@ export default function FileList() {
         <SortableContext items={files.map((f) => f.id)} strategy={verticalListSortingStrategy}>
           <ul className="flex flex-col gap-2">
             {files.map((file, index) => (
-              <FileListItem key={file.id} file={file} index={index} />
+              <FileListItem
+                key={file.id}
+                file={file}
+                index={index}
+                own={keptChapters(file, chapterMode) ? chapters.filter((c) => c.file === index) : null}
+                firstNumber={chapters.findIndex((c) => c.file === index) + 1}
+              />
             ))}
           </ul>
         </SortableContext>
       </DndContext>
 
       <p className="mt-2 text-xs text-zinc-500 dark:text-zinc-400">
-        Click a title to rename it.
+        Click a title to rename it{someKept && ', or open the chapters in a file to see and rename those'}.
         {showSortControls && ' Drag to reorder, or tab to the drag handle and use ↑ ↓ arrow keys.'}
       </p>
     </section>

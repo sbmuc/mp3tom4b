@@ -1,41 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { buildChapters, buildFFMetadata, buildGlobalMetadata, globalTagLines, otherTagLines, replaceChapters } from '@/lib/ffmpeg/chapters'
+import { buildFFMetadata, buildGlobalMetadata, globalTagLines, otherTagLines, replaceChapters } from '@/lib/ffmpeg/chapters'
 import { EMPTY_METADATA } from '@/types'
-
-describe('buildChapters', () => {
-  it('produces a contiguous timeline starting at 0', () => {
-    const chapters = buildChapters([
-      { title: 'Intro', durationMs: 10_000 },
-      { title: 'One', durationMs: 60_000 },
-      { title: 'Two', durationMs: 90_000 },
-    ])
-    expect(chapters).toEqual([
-      { title: 'Intro', startMs: 0, endMs: 10_000 },
-      { title: 'One', startMs: 10_000, endMs: 70_000 },
-      { title: 'Two', startMs: 70_000, endMs: 160_000 },
-    ])
-  })
-
-  it('returns empty for empty input', () => {
-    expect(buildChapters([])).toEqual([])
-  })
-
-  it('handles a single chapter', () => {
-    expect(buildChapters([{ title: 'Only', durationMs: 5000 }])).toEqual([
-      { title: 'Only', startMs: 0, endMs: 5000 },
-    ])
-  })
-
-  it('preserves zero-length segments without breaking the timeline', () => {
-    const chapters = buildChapters([
-      { title: 'First', durationMs: 1000 },
-      { title: 'Empty', durationMs: 0 },
-      { title: 'Third', durationMs: 2000 },
-    ])
-    expect(chapters[1]).toEqual({ title: 'Empty', startMs: 1000, endMs: 1000 })
-    expect(chapters[2]).toEqual({ title: 'Third', startMs: 1000, endMs: 3000 })
-  })
-})
 
 describe('buildFFMetadata', () => {
   it('starts with the FFMETADATA1 header and ends with a trailing newline', () => {
@@ -74,10 +39,10 @@ describe('buildFFMetadata', () => {
 
 describe('buildFFMetadata — fractional times', () => {
   it('rounds measured (fractional) chapter times to whole ms', () => {
-    const body = buildFFMetadata(buildChapters([
-      { title: 'A', durationMs: 3343.6734 },
-      { title: 'B', durationMs: 2500.4 },
-    ]))
+    const body = buildFFMetadata([
+      { title: 'A', startMs: 0, endMs: 3343.6734 },
+      { title: 'B', startMs: 3343.6734, endMs: 5844.0734 },
+    ])
     expect(body).toContain('START=0\nEND=3344\n')
     expect(body).toContain('START=3344\nEND=5844\n')
   })

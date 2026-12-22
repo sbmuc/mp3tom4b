@@ -4,6 +4,7 @@ import { readAacConfig, type AacConfig } from './aacConfig'
 import { discFromTags } from './disc'
 import { countedMp3Length } from './mp3Length'
 import { readMoov } from './mp4Chapters'
+import { chaptersInFile, usableChapters } from './ownChapters'
 import { yearOrDateFromTags } from './year'
 
 const KNOWN_GENRES: readonly Genre[] = ['Audiobook', 'Podcast', 'Lecture', 'Other']
@@ -98,6 +99,8 @@ export async function extractMetadata(file: File): Promise<ExtractedMetadata> {
       typeof format.numberOfChannels === 'number' && format.numberOfChannels > 0 ? format.numberOfChannels : undefined
     const sourceChannels = aac?.mono ? 1 : headerChannels
     const sourceCodec = format.codec || undefined
+    // Trouble with the chapters shouldn't cost the tags.
+    const ownChapters = usableChapters(await chaptersInFile(file, { format, native }).catch(() => []), durationMs)
 
     return {
       title,
@@ -110,6 +113,7 @@ export async function extractMetadata(file: File): Promise<ExtractedMetadata> {
       seriesPart,
       disc,
       chapterTitle,
+      ownChapters,
       coverFile,
       durationMs,
       sourceBitrateKbps,

@@ -147,7 +147,7 @@ mp3tom4b/
 ### Must-Have (ship blockers)
 
 1. **Drag-and-drop file zone** — accepts MP3, M4A, WAV, FLAC, OGG, Opus. Multiple files at once. Click-to-browse fallback.
-2. **File list with drag-to-reorder** — each file becomes one chapter, in list order.
+2. **File list with drag-to-reorder** — each file becomes one chapter, in list order (since v1.28 a file with chapters inside keeps those, unless the user picks one per file).
 3. **Auto-generated chapter titles from filenames** — strip extension, replace underscores/hyphens with spaces, title-case. Editable inline.
 4. **Per-file remove button.**
 5. **Metadata form:**

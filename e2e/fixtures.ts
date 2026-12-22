@@ -177,6 +177,18 @@ export async function makeFixtures(): Promise<void> {
     await make([...tone(300 + n * 100).map((x) => x.replace('duration=3', 'duration=8')), '-c:a', 'aac', '-b:a', '48k', '-f', 'mp4'], `aac-${n}.m4a`)
   }
 
+  // Two episodes with three chapters inside each, as MP3 (ID3 chapter frames)
+  // and as M4A (a chapter track): the converter used to drop those.
+  for (const n of [1, 2]) {
+    const names = n === 1 ? ['Welcome', 'The Interview', 'Goodbye'] : ['Welcome Back', 'Your Letters', 'The End']
+    const marks = names.map((name, k) => `[CHAPTER]\nTIMEBASE=1/1000\nSTART=${k * 4000}\nEND=${(k + 1) * 4000}\ntitle=${name}\n`)
+    await ff.writeFile('meta.txt', `;FFMETADATA1\ntitle=Episode ${n}\nalbum=E2E Podcast\nartist=E2E Author\n${marks.join('')}`)
+    const tones = [0, 1, 2].flatMap((k) => ['-f', 'lavfi', '-i', `sine=frequency=${300 + n * 50 + k * 200}:duration=4`])
+    const args = [...tones, '-i', 'meta.txt', '-filter_complex', '[0:a][1:a][2:a]concat=n=3:v=0:a=1[a]', '-map', '[a]', '-map_metadata', '3', '-map_chapters', '3']
+    await make([...args, '-c:a', 'libmp3lame', '-b:a', '64k'], `episode-${n}.mp3`)
+    await make([...args, '-c:a', 'aac', '-b:a', '64k'], `episode-${n}.m4a`)
+  }
+
   // Something else in each channel: the tools offer mono for these, and not
   // for the others, whose tones are mono.
   const stereo = (left: number, right: number, sec: number) => [

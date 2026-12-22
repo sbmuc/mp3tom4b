@@ -10,6 +10,7 @@ import {
   parseSegmentList,
   parseSegmentStarts,
   pickEncodeTarget,
+  placeFiles,
   remapThroughSegments,
 } from '@/lib/ffmpeg/concatPlan'
 
@@ -215,6 +216,62 @@ describe('remapThroughSegments', () => {
   it('maps a mark just before a late cut into the previous piece, never past its sound', () => {
     // the cut for a 3000 ms mark really happened at 3018 ms (next packet)
     expect(remapThroughSegments(3000, [0, 3018, 5000], decoded)).toBe(3000)
+  })
+
+  it('stays inside its piece when that came out much shorter', () => {
+    // the first piece is damaged: 1.2 s of its 3 s could be decoded
+    expect(remapThroughSegments(2900, boundaries, [1.2, 2.03, 4.05])).toBe(1200)
+    expect(remapThroughSegments(3000, boundaries, [1.2, 2.03, 4.05])).toBe(1200)
+    expect(remapThroughSegments(3500, boundaries, [1.2, 2.03, 4.05])).toBe(1700)
+  })
+})
+
+describe('placeFiles', () => {
+  const whole = (file: number, decodedSec: number | null) => ({ file, startSec: 0, decodedSec })
+
+  it('puts each file after the decoded length of the ones before it, with the chapters inside it', () => {
+    const placed = placeFiles(
+      [
+        { durationMs: 3000, ownStartsMs: [] },
+        { durationMs: 5000, ownStartsMs: [0, 2000] },
+        { durationMs: 1000, ownStartsMs: [] },
+      ],
+      [whole(0, 3.04), whole(1, 5.03), whole(2, 1.02)],
+    )
+    expect(placed.map((p) => p.startMs)).toEqual([0, 3040, 8070])
+    expect(placed.map((p) => p.lengthMs)).toEqual([3040, 5030, 1020])
+    expect(placed.map((p) => p.ownStartsMs)).toEqual([[], [3040, 5040], []])
+  })
+
+  it('counts every join before a chapter in a file that was cut in pieces', () => {
+    const [, long] = placeFiles(
+      [
+        { durationMs: 1000, ownStartsMs: [] },
+        { durationMs: 9000, ownStartsMs: [0, 2500, 3000, 7000] },
+      ],
+      [
+        whole(0, 1),
+        { file: 1, startSec: 0, decodedSec: 3.04 },
+        { file: 1, startSec: 3, decodedSec: 2.03 },
+        { file: 1, startSec: 5, decodedSec: 4.05 },
+      ],
+    )
+    expect(long.lengthMs).toBeCloseTo(9120, 6)
+    expect(long.ownStartsMs.map(Math.round)).toEqual([1000, 3500, 4040, 8070])
+  })
+
+  it('goes by the length a file says it has when a decoded length is unknown', () => {
+    const placed = placeFiles(
+      [
+        { durationMs: 3000, ownStartsMs: [0, 1000] },
+        { durationMs: 5000, ownStartsMs: [0, 2000] },
+      ],
+      [whole(0, null), whole(1, 5.03)],
+    )
+    expect(placed).toEqual([
+      { startMs: 0, lengthMs: 3000, ownStartsMs: [0, 1000] },
+      { startMs: 3000, lengthMs: 5030, ownStartsMs: [3000, 5000] },
+    ])
   })
 })
 

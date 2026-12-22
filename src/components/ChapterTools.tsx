@@ -248,7 +248,7 @@ export default function ChapterTools<S>({ idPrefix, chapters, onTitles, onTimedL
           <p id={`${idPrefix}-paste-help`} className="mt-1 text-xs text-zinc-500 dark:text-zinc-400">
             {onTimedList
               ? 'A start time and a title per line (like a chapters.txt or the chapters in a YouTube description), or only titles, one per line, for the chapters in order.'
-              : 'One title per line, for the chapters in order. Each file is one chapter here, so a list with times only gives its titles.'}
+              : 'One title per line, for the chapters in order. Your files make the chapters here, so a list with times only gives its titles.'}
           </p>
 
           {parsed.kind === 'timed' && (

@@ -2,24 +2,6 @@ import { discTag } from '@/lib/audio/disc'
 import type { ConversionMetadata } from '@/types'
 import type { ChapterMark } from './types'
 
-/**
- * Build chapter marks from per-file durations and titles.
- * Chapters are contiguous: each starts where the previous ended.
- */
-export function buildChapters(
-  segments: Array<{ title: string; durationMs: number }>
-): ChapterMark[] {
-  const chapters: ChapterMark[] = []
-  let cursor = 0
-  for (const seg of segments) {
-    const startMs = cursor
-    const endMs = cursor + seg.durationMs
-    chapters.push({ title: seg.title, startMs, endMs })
-    cursor = endMs
-  }
-  return chapters
-}
-
 export function escapeMetadataValue(value: string): string {
   // ffmetadata escapes: =, ;, #, \, and newline must be backslash-escaped.
   return value.replace(/([\\=;#\n])/g, '\\$1')

@@ -48,7 +48,7 @@ describe('keeping the last M4B for a quick update', () => {
       originalChapterTitle: name,
       duration: 10,
     }) as import('@/types').AudioFile
-  const build = () => ({ blob: new Blob([new Uint8Array([1])]), key: buildKey(store().files, store().bitrate, store().mono), starts: [0, 10_000], durationMs: 20_000, cover: null })
+  const build = () => ({ blob: new Blob([new Uint8Array([1])]), key: buildKey(store().files, store().bitrate, store().mono), placed: [], durationMs: 20_000, cover: null })
 
   beforeEach(() => {
     store().reset()
@@ -133,7 +133,7 @@ describe('several chapter titles at once', () => {
 
   it('renames the files named, keeps the rest, and keeps the last M4B for a quick update', () => {
     store().setOutputBlob(new Blob([new Uint8Array([1])]))
-    store().setLastBuild({ blob: new Blob([new Uint8Array([1])]), key: buildKey(store().files, store().bitrate, store().mono), starts: [0, 10_000, 20_000], durationMs: 30_000, cover: null })
+    store().setLastBuild({ blob: new Blob([new Uint8Array([1])]), key: buildKey(store().files, store().bitrate, store().mono), placed: [], durationMs: 30_000, cover: null })
     store().setChapterTitles({ 'a.mp3': 'One', 'c.mp3': 'Three' })
     expect(store().files.map((f) => f.chapterTitle)).toEqual(['One', 'b.mp3', 'Three'])
     expect(store().outputBlob).toBeNull()
@@ -145,6 +145,34 @@ describe('several chapter titles at once', () => {
     store().setOutputBlob(blob)
     store().setChapterTitles({ 'a.mp3': 'a.mp3' })
     expect(store().outputBlob).toBe(blob)
+  })
+
+  it('renames a chapter inside a file, and leaves the file its own title', () => {
+    const ownChapters = [{ startMs: 0, title: 'One' }, { startMs: 4000, title: 'Two' }]
+    store().addFiles([{ ...audio('d.mp3'), ownChapters }])
+    store().setChapterTitles({ 'd.mp3#1': 'Second' })
+    const d = store().files.find((f) => f.id === 'd.mp3')
+    expect(d?.ownChapters?.map((c) => c.title)).toEqual(['One', 'Second'])
+    expect(d?.chapterTitle).toBe('d.mp3')
+  })
+})
+
+describe('keeping the chapters inside the files', () => {
+  beforeEach(() => store().reset())
+
+  it('is on until changed, and a change needs an update of the M4B, not a new one', () => {
+    expect(store().chapterMode).toBe('keep')
+    const blob = new Blob([new Uint8Array([1])])
+    const key = buildKey(store().files, store().bitrate, store().mono)
+    store().setOutputBlob(blob)
+    store().setLastBuild({ blob, key, placed: [], durationMs: 30_000, cover: null })
+    store().setChapterMode('keep') // as it was
+    expect(store().outputBlob).toBe(blob)
+    store().setChapterMode('perFile')
+    expect(store().outputBlob).toBeNull()
+    expect(store().lastBuild?.key).toBe(buildKey(store().files, store().bitrate, store().mono))
+    store().reset()
+    expect(store().chapterMode).toBe('keep')
   })
 })
 

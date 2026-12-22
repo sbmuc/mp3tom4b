@@ -70,6 +70,38 @@ export function longToneFile(specs: ToneSpec[], format: ToneSpec['format'] = 'mp
   return render([...inputs, '-filter_complex', concat, '-ac', String(specs[0].channels), ...codecArgs({ format })], format, `lecture.${format}`)
 }
 
+const CHAPTERED_CODECS = { opus: ['libopus', '64k'], ogg: ['libvorbis', '96k'], flac: ['flac', '0'] }
+
+/** One file that plays the tones back to back and has a chapter for each, named after its pitch. */
+export async function chapteredFile(specs: ToneSpec[], format: 'mp3' | 'm4a' | keyof typeof CHAPTERED_CODECS): Promise<File> {
+  let at = 0
+  // ffmpeg writes no chapters in OGG and FLAC; other programs put these tags in.
+  const chapterTags: string[] = []
+  const marks = specs.map((t, i) => {
+    const start = at
+    at += Math.round(t.sec * 1000)
+    if (format === 'ogg' || format === 'flac') {
+      const id = `CHAPTER${String(i + 1).padStart(3, '0')}`
+      const time = new Date(start).toISOString().slice(11, 23)
+      chapterTags.push('-metadata', `${id}=${time}`, '-metadata', `${id}NAME=${t.hz} Hz`)
+    }
+    return `[CHAPTER]\nTIMEBASE=1/1000\nSTART=${start}\nEND=${at}\ntitle=${t.hz} Hz\n`
+  })
+  const marksFile = `marks_${seq}_${specs[0].hz}.txt`
+  await (await getTools()).writeFile(marksFile, new TextEncoder().encode(`;FFMETADATA1\n${marks.join('')}`))
+  const inputs = specs.flatMap((t) => ['-f', 'lavfi', '-i', `sine=frequency=${t.hz}:duration=${t.sec}:sample_rate=${t.rate}`])
+  const concat = specs.map((_, i) => `[${i}:a]`).join('') + `concat=n=${specs.length}:v=0:a=1[a]`
+  const codec = format === 'mp3' || format === 'm4a' ? null : CHAPTERED_CODECS[format]
+  return render(
+    [
+      ...inputs, '-i', marksFile, '-filter_complex', concat, '-map', '[a]', '-map_chapters', String(specs.length), ...chapterTags,
+      '-ac', String(specs[0].channels), ...(codec ? ['-c:a', codec[0], '-b:a', codec[1]] : codecArgs({ format: format as 'mp3' | 'm4a', kbps: specs[0].kbps })),
+    ],
+    format,
+    `Episode ${seq}.${format}`,
+  )
+}
+
 /**
  * A file with its own sound in each channel, written as ffmpeg expressions of
  * the time t: tone(440) and tone(660), or the same tone upside down.
@@ -120,6 +152,7 @@ export async function asAudioFile(file: File, i: number): Promise<AudioFile> {
     file,
     chapterTitle: title,
     originalChapterTitle: title,
+    ownChapters: x.ownChapters,
     duration: x.durationMs != null ? x.durationMs / 1000 : null,
     sourceBitrateKbps: x.sourceBitrateKbps,
     sourceLossless: x.sourceLossless,

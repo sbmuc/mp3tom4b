@@ -68,6 +68,7 @@ function u64(value: number): Uint8Array {
 const concat = (...parts: Uint8Array[]) => box('xxxx', ...parts).subarray(8)
 const tkhd = (id: number) => box('tkhd', u32(0, 0, 0, id, 0))
 const mdhd = (timescale: number) => box('mdhd', u32(0, 0, 0, timescale, 0))
+const hdlr = (type: string) => box('hdlr', u32(0, 0), new TextEncoder().encode(type), u32(0, 0, 0))
 
 /** A QuickTime text sample: 16-bit length + bytes. */
 function textSample(bytes: Uint8Array): Uint8Array {
@@ -81,6 +82,8 @@ interface TrackSpec {
   samples: Uint8Array[]
   samplesPerChunk: number
   co64?: boolean
+  /** A track of chapter pictures before the titles, and in the list of chapter tracks. */
+  pictures?: boolean
 }
 
 /** moov (audio trak → tref/chap → text trak) followed by an mdat holding the titles. */
@@ -102,9 +105,18 @@ function fileWithChapterTrack(spec: TrackSpec, extraMoov: Uint8Array[] = []): Ui
       box('stsz', u32(0, 0, spec.samples.length, ...spec.samples.map((s) => s.length))),
       chunkBox,
     )
-    const audio = box('trak', tkhd(1), box('tref', box('chap', u32(2))))
-    const text = box('trak', tkhd(2), box('mdia', mdhd(spec.timescale), box('minf', stbl)))
-    return box('moov', audio, text, ...extraMoov)
+    const audio = box('trak', tkhd(1), box('tref', box('chap', u32(...(spec.pictures ? [3, 2] : [2])))))
+    const text = box('trak', tkhd(2), box('mdia', mdhd(spec.timescale), hdlr('text'), box('minf', stbl)))
+    // One picture, for the whole file.
+    const pictureTable = box(
+      'stbl',
+      box('stts', u32(0, 1, 1, spec.timescale)),
+      box('stsc', u32(0, 1, 1, 1, 1)),
+      box('stsz', u32(0, 0, 1, spec.samples[0].length)),
+      box('stco', u32(0, 1, mdatPayloadAt)),
+    )
+    const pictures = box('trak', tkhd(3), box('mdia', mdhd(spec.timescale), hdlr('vide'), box('minf', pictureTable)))
+    return box('moov', audio, ...(spec.pictures ? [pictures] : []), text, ...extraMoov)
   }
   const moovSize = build(0).length
   return concat(build(moovSize + 8), box('mdat', ...spec.samples))
@@ -126,6 +138,17 @@ describe('chapter track — box handling', () => {
       { title: 'Four', startSec: 3.5 },
       { title: 'Five', startSec: 5 },
     ])
+  })
+
+  it('takes the titles of a podcast that has a track of chapter pictures too', async () => {
+    const file = fileWithChapterTrack({
+      timescale: 1000,
+      durations: [1000, 1000],
+      samples: [textSample(utf8('A')), textSample(utf8('B'))],
+      samplesPerChunk: 1,
+      pictures: true,
+    })
+    expect((await readMp4Chapters(blob(file))).map((c) => c.title)).toEqual(['A', 'B'])
   })
 
   it('reads 64-bit chunk offsets (co64)', async () => {

@@ -4,10 +4,12 @@ import { orderBy } from 'natural-orderby'
 import { create } from 'zustand'
 import { DEFAULT_BITRATE, suggestBitrate } from '@/lib/audio/bitrate'
 import type { CueSheet } from '@/lib/audio/cue'
+import { withTitles, type PlacedFile } from '@/lib/audio/ownChapters'
 import { terminateFFmpeg } from '@/lib/ffmpeg/client'
 import type {
   AudioFile,
   Bitrate,
+  ChapterMode,
   ConversionMetadata,
   ConversionProgress,
   CoverSource,
@@ -30,8 +32,8 @@ function sameOrder(a: AudioFile[], b: AudioFile[]): boolean {
 
 /**
  * What an encoded M4B depends on: which files, in which order, at which
- * bitrate, mono or not. While this stays the same, titles, tags and the cover
- * can be put on the last M4B without encoding again (see LastBuild).
+ * bitrate, mono or not. While this stays the same, chapters, tags and the
+ * cover can be put on the last M4B without encoding again (see LastBuild).
  */
 export function buildKey(files: Pick<AudioFile, 'id'>[], bitrate: Bitrate, mono: boolean): string {
   return `${files.map((f) => f.id).join('|')}@${bitrate}${mono ? ' mono' : ''}`
@@ -47,8 +49,8 @@ export function buildKey(files: Pick<AudioFile, 'id'>[], bitrate: Bitrate, mono:
 export interface LastBuild {
   blob: Blob
   key: string
-  /** Where each chapter starts in that M4B (ms), one per file, and its length. */
-  starts: number[]
+  /** Where each file went in that M4B, and the M4B's length. */
+  placed: PlacedFile[]
   durationMs: number
   /** The cover it carries: the exact File, so a new pick is told apart. */
   cover: File | null
@@ -73,8 +75,11 @@ interface ConversionStore {
   /** Set the sort direction. 'asc' or 'desc' immediately re-sort the list. */
   setSortDirection: (direction: 'asc' | 'desc') => void
   updateChapterTitle: (id: string, title: string) => void
-  /** Several chapter titles at once (pasted, replaced, numbered), by file id. */
+  /** Several chapter titles at once (pasted, replaced, numbered), by the ids of bookChapters. */
   setChapterTitles: (titles: Record<string, string>) => void
+  /** What a file with chapters inside becomes: those chapters, or one. */
+  chapterMode: ChapterMode
+  setChapterMode: (mode: ChapterMode) => void
 
   // Duplicate-detection feedback
   duplicateNotice: DuplicateNotice | null
@@ -203,12 +208,12 @@ export const useConversionStore = create<ConversionStore>((set) => ({
     })),
   setChapterTitles: (titles) =>
     set((state) => {
-      if (!state.files.some((f) => titles[f.id] !== undefined && titles[f.id] !== f.chapterTitle)) return {}
-      return {
-        files: state.files.map((f) => (titles[f.id] !== undefined ? { ...f, chapterTitle: titles[f.id] } : f)),
-        outputBlob: null,
-      }
+      const files = state.files.map((f) => withTitles(f, titles))
+      return files.some((f, i) => f !== state.files[i]) ? { files, outputBlob: null } : {}
     }),
+  chapterMode: 'keep',
+  // The audio stays the same, so the last M4B can still be updated.
+  setChapterMode: (mode) => set((state) => (mode === state.chapterMode ? {} : { chapterMode: mode, outputBlob: null })),
 
   metadata: defaultMetadata,
   userTouched: {},
@@ -346,6 +351,7 @@ export const useConversionStore = create<ConversionStore>((set) => ({
     set({
       files: [],
       sortDirection: 'asc',
+      chapterMode: 'keep',
       metadata: defaultMetadata,
       userTouched: {},
       verifiedFields: {},
