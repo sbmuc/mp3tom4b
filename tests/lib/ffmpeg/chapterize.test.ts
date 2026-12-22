@@ -5,9 +5,6 @@ import {
   buildSegmentTimes,
   chapterLengthsMs,
   chaptersWithin,
-  describeSilenceResult,
-  parseSilences,
-  proposeChaptersFromSilence,
   proposeEqualChapters,
 } from '@/lib/ffmpeg/chapterize'
 
@@ -45,57 +42,6 @@ describe('chapterLengthsMs', () => {
 
   it('leaves the last chapter open when the length of the file is unknown', () => {
     expect(chapterLengthsMs([0, 10_000], 0)).toEqual([10_000, null])
-  })
-})
-
-describe('parseSilences', () => {
-  it('pairs silence_start with the following silence_end', () => {
-    const out = parseSilences([
-      '[silencedetect @ 0x1] silence_start: 60.5',
-      '[silencedetect @ 0x1] silence_end: 62.0 | silence_duration: 1.5',
-      '[silencedetect @ 0x1] silence_start: 130.25',
-      '[silencedetect @ 0x1] silence_end: 131.75 | silence_duration: 1.5',
-    ])
-    expect(out).toEqual([
-      { startMs: 60500, endMs: 62000 },
-      { startMs: 130250, endMs: 131750 },
-    ])
-  })
-
-  it('ignores a trailing start with no matching end', () => {
-    const out = parseSilences([
-      '[silencedetect] silence_start: 10.0',
-      '[silencedetect] silence_end: 11.0 | silence_duration: 1.0',
-      '[silencedetect] silence_start: 500.0',
-    ])
-    expect(out).toEqual([{ startMs: 10000, endMs: 11000 }])
-  })
-
-  it('returns nothing when there are no silence lines', () => {
-    expect(parseSilences(['frame=  100 fps=50', 'time=00:01:00.00'])).toEqual([])
-  })
-})
-
-describe('proposeChaptersFromSilence', () => {
-  const silences = [
-    { startMs: 60000, endMs: 62000 }, // mid 61000
-    { startMs: 130000, endMs: 132000 }, // mid 131000
-  ]
-
-  it('always starts at 0 and marks the middle of each gap', () => {
-    const starts = proposeChaptersFromSilence(silences, 200000, { minChapterMs: 30000 })
-    expect(starts).toEqual([0, 61000, 131000])
-  })
-
-  it('drops breaks closer than minChapterMs to the previous one', () => {
-    // 61000 is < 100000 from 0 → dropped; 131000 is >= 100000 from 0 → kept
-    const starts = proposeChaptersFromSilence(silences, 200000, { minChapterMs: 100000 })
-    expect(starts).toEqual([0, 131000])
-  })
-
-  it('ignores gaps at or past the end of the file', () => {
-    const starts = proposeChaptersFromSilence([{ startMs: 199000, endMs: 201000 }], 200000, { minChapterMs: 1000 })
-    expect(starts).toEqual([0])
   })
 })
 
@@ -171,26 +117,5 @@ describe('buildChapterizeArgs', () => {
     expect(s).toContain('-map_metadata 2')
     expect(s).toContain('-map_chapters 2')
     expect(s).toContain('-b:a 96k')
-  })
-})
-
-describe('describeSilenceResult', () => {
-  const opts = { minGapSec: 1.5, minChapterMs: 60_000 }
-
-  it('says when no pause was long enough', () => {
-    expect(describeSilenceResult({ starts: [0], pauses: 0 }, opts)).toBe('No pauses of 1.5 s or longer found. Try a shorter pause.')
-  })
-
-  it('says when pauses were found but all were too close together', () => {
-    expect(describeSilenceResult({ starts: [0], pauses: 2 }, opts)).toBe(
-      'Found 2 pauses of 1.5 s or longer, but none comes at least 1 min after the start or the previous chapter. Lower the shortest chapter and detect again.',
-    )
-  })
-
-  it('counts the chapters made and the pauses skipped', () => {
-    expect(describeSilenceResult({ starts: [0, 90_000, 200_000], pauses: 3 }, { ...opts, minChapterMs: 30_000 })).toBe(
-      'Found 3 pauses of 1.5 s or longer and made 3 chapters. 1 pause was skipped because it came less than 30 s after the previous chapter.',
-    )
-    expect(describeSilenceResult({ starts: [0, 90_000], pauses: 1 }, opts)).toBe('Found 1 pause of 1.5 s or longer and made 2 chapters.')
   })
 })

@@ -291,6 +291,39 @@ test('add chapters: silence detection finds the pauses and the M4B is made', asy
   await expect(page.getByText('Your chaptered audiobook is ready')).toBeVisible()
 })
 
+test('add chapters: one scan serves a number of chapters too, and Undo brings the list back', async ({ page }) => {
+  // Deleted after the first scan: going through the file again would fail.
+  const doomed = fixture('pauses-to-delete.mp3')
+  copyFileSync(fixture('pauses.mp3'), doomed)
+  await page.goto('/add-chapters-to-mp3')
+  await page.getByLabel('Choose an audio file to add chapters to').setInputFiles(doomed)
+  await expect(page.locator('#min-gap')).toHaveValue('1.5') // where a short file starts
+  await page.locator('#min-chapter').fill('0.2')
+  const detect = page.getByRole('button', { name: 'Detect from silence' })
+  const undo = page.getByRole('button', { name: 'Undo' })
+  await detect.click()
+  await expect(page.getByText(/Found 2 pauses .* made 3 chapters/)).toBeVisible()
+  await expect(undo).toHaveCount(0) // there were no chapters to bring back
+  unlinkSync(doomed)
+
+  const titles = page.getByRole('region', { name: 'Chapters', exact: true }).getByLabel('Chapter title')
+  await titles.nth(1).fill('My own title')
+  await page.locator('#chapter-count').fill('2')
+  await expect(page.locator('#min-gap')).toBeDisabled()
+  await detect.click()
+  await expect(page.getByText(/Made 2 chapters at the longest pause \(2\.\d s\)/)).toBeVisible()
+  await expect(titles).toHaveCount(2)
+  await expect(titles.nth(1)).toHaveValue('Chapter 2')
+  await undo.click()
+  await expect(titles).toHaveCount(3)
+  await expect(titles.nth(1)).toHaveValue('My own title')
+  await expect(undo).toHaveCount(0)
+
+  await page.locator('#chapter-count').fill('9')
+  await detect.click()
+  await expect(page.getByText('Only 2 pauses are long enough and far enough apart, so this makes 3 chapters, not 9.')).toBeVisible()
+})
+
 // Issue #17: hear where a found chapter starts before the M4B is made.
 test('add chapters: listen where a found chapter starts, before making the M4B', async ({ page }) => {
   await page.goto('/add-chapters-to-mp3')
@@ -301,7 +334,7 @@ test('add chapters: listen where a found chapter starts, before making the M4B',
 
   const chapters = page.getByRole('region', { name: 'Chapters', exact: true })
   await expect(chapters.getByLabel('Chapter start time').nth(1)).toHaveValue('0:00:16')
-  await expect(chapters.getByText('Length 0:16', { exact: true })).toBeVisible() // the first chapter's
+  await expect(chapters.getByText('Length 0:16', { exact: true }).first()).toBeVisible() // the first chapter's
 
   const audio = page.locator('audio').first()
   await chapters.getByRole('button', { name: 'Listen from just before 0:00:16' }).click()

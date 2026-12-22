@@ -20,7 +20,7 @@ import { parseM4bProbe } from './probeM4b'
 import { buildMergeMuxArgs } from './mergeM4b'
 import { runEncode } from './mono'
 import { encodeConcurrency, encodeSegmentsInWorkers } from './segments'
-import { oneAtATime } from './serial'
+import { elapsedMsFromLog } from './silence'
 import { resizeCoverImage } from '@/lib/image/resize'
 import { FFmpegExitError, runFFmpeg } from './run'
 
@@ -32,7 +32,6 @@ const SEG_LIST_PATH = 'chapterize_segments.csv'
 // The source and the re-encoded pieces are mounted, not copied in (see files.ts).
 const INPUT_DIR = '/mnt_chapterize_in'
 const PARTS_DIR = '/mnt_chapterize_parts'
-const SILENCE_DIR = '/mnt_silence'
 
 // Cap on how long one physical segment can be. Bounds peak memory (the whole
 // file is never re-encoded in one pass) regardless of how few chapters the user
@@ -46,92 +45,6 @@ const segSrc = (i: number, ext: string) => `ch_seg_${String(i).padStart(3, '0')}
 const encName = (i: number) => `ch_enc_${String(i).padStart(3, '0')}.m4a`
 
 export type ChapterizeCoverMode = 'keep' | 'replace' | 'remove'
-
-export interface Silence {
-  startMs: number
-  endMs: number
-}
-
-const SILENCE_START_RE = /silence_start:\s*(-?[\d.]+)/
-const SILENCE_END_RE = /silence_end:\s*([\d.]+)/
-
-/**
- * Parse ffmpeg's `silencedetect` log output into silence spans (ms). Pure +
- * unit-testable. `silence_start` and `silence_end` are emitted on separate
- * lines; a trailing unmatched start (silence running to EOF) is ignored.
- */
-export function parseSilences(logLines: string[]): Silence[] {
-  const silences: Silence[] = []
-  let pendingStart: number | null = null
-  for (const line of logLines) {
-    const s = line.match(SILENCE_START_RE)
-    if (s) {
-      pendingStart = Math.max(0, Math.round(Number(s[1]) * 1000))
-      continue
-    }
-    const e = line.match(SILENCE_END_RE)
-    if (e && pendingStart != null) {
-      silences.push({ startMs: pendingStart, endMs: Math.round(Number(e[1]) * 1000) })
-      pendingStart = null
-    }
-  }
-  return silences
-}
-
-/**
- * Turn detected silences into chapter start times (ms). A chapter begins at the
- * middle of each silence gap. Always starts at 0, and drops any break closer
- * than `minChapterMs` to the previous one so chapters aren't absurdly short.
- * Pure + unit-testable.
- */
-export function proposeChaptersFromSilence(
-  silences: Silence[],
-  durationMs: number,
-  opts: { minChapterMs?: number } = {},
-): number[] {
-  const minChapterMs = opts.minChapterMs ?? 60_000
-  const starts: number[] = [0]
-  for (const s of silences) {
-    const mid = Math.round((s.startMs + s.endMs) / 2)
-    if (mid <= 0 || (durationMs > 0 && mid >= durationMs)) continue
-    if (mid - starts[starts.length - 1] >= minChapterMs) starts.push(mid)
-  }
-  return starts
-}
-
-/** What a silence scan found: the chapters it proposes and how many pauses it saw. */
-export interface SilenceChapters {
-  /** Chapter start times (ms), always starting at 0. */
-  starts: number[]
-  /** Pauses inside the file, including those too close to the previous chapter to use. */
-  pauses: number
-}
-
-const durationLabel = (ms: number) =>
-  ms % 60_000 === 0 ? `${ms / 60_000} min` : `${Math.round(ms / 1000)} s`
-
-/**
- * One line telling the user what a silence scan did, so a scan that yields no
- * chapters never looks like nothing happened. Pure + unit-testable.
- */
-export function describeSilenceResult(
-  r: SilenceChapters,
-  opts: { minGapSec: number; minChapterMs: number },
-): string {
-  const gap = `${opts.minGapSec} s`
-  const shortest = durationLabel(opts.minChapterMs)
-  const pauses = `${r.pauses} pause${r.pauses === 1 ? '' : 's'}`
-  if (r.pauses === 0) return `No pauses of ${gap} or longer found. Try a shorter pause.`
-  const used = r.starts.length - 1
-  if (used === 0) {
-    return `Found ${pauses} of ${gap} or longer, but none comes at least ${shortest} after the start or the previous chapter. Lower the shortest chapter and detect again.`
-  }
-  const skipped = r.pauses - used
-  const made = `Found ${pauses} of ${gap} or longer and made ${r.starts.length} chapters`
-  return skipped > 0
-    ? `${made}. ${skipped} pause${skipped === 1 ? ' was' : 's were'} skipped because ${skipped === 1 ? 'it came' : 'they came'} less than ${shortest} after the previous chapter.`
-    : `${made}.`
-}
 
 /**
  * Split the timeline into equal chapters — either a fixed `count`, or one every
@@ -256,93 +169,6 @@ export function buildSegmentEncodeArgs(o: { input: string; output: string; bitra
 function fileExtension(name: string): string {
   const dot = name.lastIndexOf('.')
   return dot >= 0 ? name.slice(dot + 1).toLowerCase() : 'bin'
-}
-
-const TIME_RE = /time=(\d+):(\d{2}):(\d{2})\.(\d{1,2})/
-
-function elapsedMsFromLog(message: string): number | null {
-  const m = message.match(TIME_RE)
-  if (!m) return null
-  return ((Number(m[1]) * 3600 + Number(m[2]) * 60 + Number(m[3])) * 100 + Number(m[4].padEnd(2, '0'))) * 10
-}
-
-/**
- * Run ffmpeg's silencedetect over a file and return proposed chapter start times
- * (ms). This is a full decode pass, so it can be slow on long files — the caller
- * shows progress + holds a wake lock. Runs entirely in-browser.
- */
-export async function detectSilenceChapters(
-  file: File,
-  opts: { minGapMs?: number; minChapterMs?: number; durationMs?: number },
-  onProgress?: (p: ConversionProgress) => void,
-): Promise<SilenceChapters> {
-  const emit = (p: ConversionProgress) => onProgress?.(p)
-  const minGapSec = Math.max(0.1, (opts.minGapMs ?? 1500) / 1000)
-  const durationMs = opts.durationMs ?? 0
-
-  emit({ status: 'probing', percent: 2, label: ffmpegLoadingLabel() })
-  // It reads the log, so it takes its turn with the other probes (serial.ts).
-  let lines: string[]
-  try {
-    lines = await oneAtATime(() => scanForSilence(file, minGapSec, durationMs, emit))
-  } catch (err) {
-    // Without this a failed scan (a mount error) left the bar where it was.
-    console.error('mp3tom4b silence scan failed:', err)
-    emit({ status: 'error', percent: 0, label: humanizeFfmpegError(err, { sourceChanged: SOURCE_CHANGED_ADD_AGAIN }) })
-    throw err
-  }
-  emit({ status: 'done', percent: 100, label: 'Done.' })
-  const silences = parseSilences(lines)
-  const inside = silences.filter((s) => {
-    const mid = (s.startMs + s.endMs) / 2
-    return mid > 0 && (durationMs <= 0 || mid < durationMs)
-  })
-  return {
-    starts: proposeChaptersFromSilence(silences, durationMs, { minChapterMs: opts.minChapterMs }),
-    pauses: inside.length,
-  }
-}
-
-/** One silencedetect decode pass; returns the log lines it printed. */
-async function scanForSilence(
-  file: File,
-  minGapSec: number,
-  durationMs: number,
-  emit: (p: ConversionProgress) => void,
-): Promise<string[]> {
-  const ffmpeg = await getFFmpeg()
-
-  const inputName = `silence_in.${fileExtension(file.name)}`
-  const lines: string[] = []
-  const onLog = ({ message }: { message: string }) => {
-    lines.push(message)
-    if (durationMs > 0) {
-      const elapsed = elapsedMsFromLog(message)
-      if (elapsed != null) {
-        emit({
-          status: 'probing',
-          percent: Math.min(99, 5 + Math.round(Math.max(0, Math.min(1, elapsed / durationMs)) * 94)),
-          label: 'Scanning for silence…',
-        })
-      }
-    }
-  }
-
-  try {
-    emit({ status: 'probing', percent: 4, label: 'Scanning for silence…' })
-    await mountBlobs(ffmpeg, SILENCE_DIR, [{ name: inputName, data: file }])
-    ffmpeg.on('log', onLog)
-    try {
-      await ffmpeg.exec(['-hide_banner', '-i', `${SILENCE_DIR}/${inputName}`, '-af', `silencedetect=noise=-30dB:d=${minGapSec}`, '-f', 'null', '-'])
-    } catch {
-      // silencedetect always exits after the decode pass; we only need the log
-    } finally {
-      ffmpeg.off('log', onLog)
-    }
-    return lines
-  } finally {
-    await unmount(ffmpeg, SILENCE_DIR)
-  }
 }
 
 export interface ChapterizeOptions {
