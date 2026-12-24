@@ -56,3 +56,24 @@ export async function runFFmpeg(ffmpeg: FFmpeg, args: string[]): Promise<void> {
     ffmpeg.off('log', onLog)
   }
 }
+
+/** ffmpeg gives times in microseconds; this many is 31 years. */
+const NOT_A_TIME = 1e15
+
+/**
+ * Tell `report` how far ffmpeg is in the run that follows, as a share (0–1),
+ * until the function this returns is called. ffmpeg's own share is of the whole
+ * input: give `lengthSec` for a run that makes only that much audio of it.
+ *
+ * Its first report can come before anything is written, with the largest number
+ * there is for a time. Taken as "all done", it sent the bar to 99% and back, and
+ * left a book without chapters without a time left.
+ */
+export function watchProgress(ffmpeg: FFmpeg, report: (share: number) => void, lengthSec?: number): () => void {
+  const onProgress = ({ progress, time }: { progress: number; time: number }) => {
+    if (time > NOT_A_TIME) return
+    report(Math.max(0, Math.min(1, lengthSec ? time / 1_000_000 / lengthSec : progress)))
+  }
+  ffmpeg.on('progress', onProgress)
+  return () => ffmpeg.off('progress', onProgress)
+}

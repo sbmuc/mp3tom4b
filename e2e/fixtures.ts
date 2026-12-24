@@ -160,6 +160,15 @@ export async function makeFixtures(): Promise<void> {
     'tagged.m4b',
   )
 
+  // The same audio with chapters that start between whole seconds, as nearly
+  // every book's do, two of them in one second.
+  const starts = [0, 5037, 12_900, 20_200, 20_700, 31_999, 40_000]
+  const marks = ['One', 'Two', 'Three', 'Four', 'Five', 'Six'].map(
+    (title, i) => `[CHAPTER]\nTIMEBASE=1/1000\nSTART=${starts[i]}\nEND=${starts[i + 1]}\ntitle=${title}\n`,
+  )
+  await ff.writeFile('meta.txt', `;FFMETADATA1\ntitle=Exact Book\nartist=E2E Author\n${marks.join('')}`)
+  await make(['-i', 'book.m4b', '-i', 'meta.txt', '-map', '0:a', '-c', 'copy', '-map_metadata', '1', '-map_chapters', '1', '-f', 'mp4'], 'exact-marks.m4b')
+
   // The same book as AAC in an MP4, named .mp3, as some downloads come: Add
   // chapters' split refused it ("ffmpeg exited with code 1").
   await ff.writeFile('pauses.mp3', readFileSync(fixture('pauses.mp3')))

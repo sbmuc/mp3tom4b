@@ -11,7 +11,7 @@ import { mountBlobs, ownedBytes, takeBlob, unmount } from './files'
 import { runEncode } from './mono'
 import { encodeConcurrency, encodeSegmentsInWorkers } from './segments'
 import { parseChapters, type Chapter } from './splitChapters'
-import { runFFmpeg } from './run'
+import { runFFmpeg, watchProgress } from './run'
 
 const OUTPUT_PATH = 'compress_out.m4b'
 const META_PATH = 'compress_meta.ffmeta'
@@ -136,8 +136,6 @@ function fileExtension(name: string): string {
   return ext === 'm4b' || ext === 'm4a' ? ext : 'm4b'
 }
 
-const TIME_RE = /time=(\d+):(\d{2}):(\d{2})\.(\d{1,2})/
-
 /**
  * Shrink an existing M4B/M4A to a lower bitrate, preserving chapters, metadata,
  * and cover. Chaptered books are split at chapter boundaries and re-encoded in
@@ -219,11 +217,13 @@ export async function compressM4B(opts: CompressOptions): Promise<Blob> {
         ext: SEG_EXT,
         args: (input, output, mix) => buildSegmentEncodeArgs({ input, output, bitrate, mix }),
         mono,
-        onProgress: (fraction, done) =>
+        onProgress: ({ fraction, remainingMs }, done) =>
           emit({
             status: 'encoding',
             percent: Math.min(90, 15 + Math.round(fraction * 75)),
             label: `Compressing chapters… (${done} of ${count} done)`,
+            fraction,
+            remainingMs,
           }),
       })
       // The pieces of the original are done with: let the browser free them
@@ -264,23 +264,11 @@ export async function compressM4B(opts: CompressOptions): Promise<Blob> {
     }
 
     // ---- Serial fallback (chapterless / single-core): one re-encode exec ----
-    emit({ status: 'encoding', percent: 10, label: 'Compressing audio…' })
-    const encPercent = (ratio: number) =>
-      Math.min(99, 10 + Math.round(Math.max(0, Math.min(1, ratio)) * 89))
-    const onProg = ({ progress }: { progress: number }) => {
-      emit({ status: 'encoding', percent: encPercent(progress), label: 'Compressing audio…' })
-    }
-    const onLog = ({ message }: { message: string }) => {
-      if (!durationMs || durationMs <= 0) return
-      const m = message.match(TIME_RE)
-      if (!m) return
-      const elapsedMs =
-        ((Number(m[1]) * 3600 + Number(m[2]) * 60 + Number(m[3])) * 100 + Number(m[4].padEnd(2, '0'))) * 10
-      emit({ status: 'encoding', percent: encPercent(elapsedMs / durationMs), label: 'Compressing audio…' })
-    }
+    const report = (fraction: number) =>
+      emit({ status: 'encoding', percent: 10 + Math.round(fraction * 89), label: 'Compressing audio…', fraction })
+    report(0)
     tempPaths.push(OUTPUT_PATH)
-    ffmpeg.on('progress', onProg)
-    ffmpeg.on('log', onLog)
+    const stopWatching = watchProgress(ffmpeg, report, (durationMs ?? 0) / 1000)
     step = 'encoding'
     try {
       await runEncode(
@@ -289,8 +277,7 @@ export async function compressM4B(opts: CompressOptions): Promise<Blob> {
         mono,
       )
     } finally {
-      ffmpeg.off('progress', onProg)
-      ffmpeg.off('log', onLog)
+      stopWatching()
     }
     await unmount(ffmpeg, INPUT_DIR)
 

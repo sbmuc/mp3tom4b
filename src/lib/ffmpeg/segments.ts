@@ -1,9 +1,11 @@
 'use client'
 
 import { createWorkerFFmpeg, releaseWorkerFFmpeg } from './client'
+import { trackEncode, type EncodeProgress } from './encodePace'
 import { mountBlobs, takeBytes, unmount } from './files'
 import { runEncode } from './mono'
 import { decodedAudioSeconds } from './mp4Duration'
+import { watchProgress } from './run'
 
 const SOURCE_DIR = '/mnt_segment'
 
@@ -18,9 +20,10 @@ export function encodeConcurrency(count: number): number {
  * mounts its segment (never copied in), encodes it, and hands the result back
  * as a Blob. Returns the encoded parts and each part's decoded length in
  * seconds (null if unreadable). `onProgress` gets the share of the work done
- * (0..1) and how many segments are done. Segments are stream-copied pieces
- * of one file, so each weighs by its size: a 50-minute chapter moves the bar
- * five times as far as a 10-minute one, and the bar keeps pace with the clock.
+ * with the time left, and how many segments are done. Segments are
+ * stream-copied pieces of one file, so each weighs by its size: a 50-minute
+ * chapter moves the bar five times as far as a 10-minute one, and the bar
+ * keeps pace with the clock.
  */
 export async function encodeSegmentsInWorkers(
   segments: Blob[],
@@ -29,25 +32,23 @@ export async function encodeSegmentsInWorkers(
     /** `mix`: the filter that makes one channel of the source's, when `mono`. */
     args: (input: string, output: string, mix?: string) => string[]
     mono: boolean
-    onProgress: (doneFraction: number, completed: number) => void
+    onProgress: (progress: EncodeProgress, completed: number) => void
   },
 ): Promise<{ parts: Blob[]; decodedSec: Array<number | null> }> {
   const count = segments.length
   const parts = new Array<Blob>(count)
   const decodedSec = new Array<number | null>(count).fill(null)
-  const perSeg = new Array<number>(count).fill(0)
   let completed = 0
   // Once a segment fails the run is over: the other workers take no new
   // segment and report nothing more. Their last report used to come after the
   // failure (the page stops them, and a stopped run still "finished"), and put
   // the bar back over the error: the page sat on "2 of 2 done, 90%" for good.
   let failed = false
-  const totalSize = segments.reduce((sum, seg) => sum + seg.size, 0) || 1
+  const concurrency = encodeConcurrency(count)
+  const pace = trackEncode({ weights: segments.map((seg) => seg.size), order: segments.map((_, i) => i), workers: concurrency })
   const report = () => {
-    if (!failed) o.onProgress(perSeg.reduce((sum, p, i) => sum + p * segments[i].size, 0) / totalSize, completed)
+    if (!failed) o.onProgress(pace.progress(), completed)
   }
-
-  const queue = Array.from({ length: count }, (_, i) => i)
 
   async function runWorker() {
     let worker: Awaited<ReturnType<typeof createWorkerFFmpeg>>
@@ -59,16 +60,15 @@ export async function encodeSegmentsInWorkers(
     }
     try {
       while (!failed) {
-        const idx = queue.shift()
+        const idx = pace.next()
         if (idx === undefined) break
 
         const input = `in_${idx}.${o.ext}`
         const output = `out_${idx}.m4a`
-        const onProg = ({ progress }: { progress: number }) => {
-          perSeg[idx] = Math.max(0, Math.min(1, progress))
+        const stopWatching = watchProgress(worker, (share) => {
+          pace.update(idx, share)
           report()
-        }
-        worker.on('progress', onProg)
+        })
         try {
           await mountBlobs(worker, SOURCE_DIR, [{ name: input, data: segments[idx] }])
           try {
@@ -83,8 +83,8 @@ export async function encodeSegmentsInWorkers(
           failed = true
           throw err
         } finally {
-          worker.off('progress', onProg)
-          perSeg[idx] = 1
+          stopWatching()
+          pace.finish(idx)
           completed++
           report()
         }
@@ -94,6 +94,6 @@ export async function encodeSegmentsInWorkers(
     }
   }
 
-  await Promise.all(Array.from({ length: encodeConcurrency(count) }, () => runWorker()))
+  await Promise.all(Array.from({ length: concurrency }, () => runWorker()))
   return { parts, decodedSec }
 }

@@ -2,19 +2,24 @@
 
 import { useEffect, useRef, useState } from 'react'
 import { formatRemaining, projectRemainingMs, type ProgressPoint } from '@/lib/format/eta'
+import type { ConversionProgress } from '@/types'
 
 /**
- * "Time left" for a long-running step, from the average pace since it started
- * moving (see projectRemainingMs), refreshed every second so it counts down
- * between progress updates instead of standing still and then jumping.
+ * "Time left" for a long-running tool, from the average pace of its long step
+ * since that started moving (see projectRemainingMs), refreshed every second
+ * so it counts down between progress updates instead of standing still and
+ * then jumping.
  *
- * `fraction` is the step's progress (0–1); when `active` goes false (done,
- * cancelled, failed) the estimate is cleared. `projectedMs`, when the step
- * knows better (the converter plays out its queue of files), is used instead
- * and counted down the same way. Returns null until there is enough to go
- * on; callers then render nothing.
+ * Only a step that sets `fraction` counts. The quick ones around it (loading
+ * the engine, reading and cutting up the input, joining) have a percentage for
+ * the bar, but their pace says nothing about the long one: counting them, a
+ * 27-hour book began at "2 minutes left" and took 10. `remainingMs`, for a
+ * step that knows better (jobs played out over the workers), is used instead
+ * of the pace and counted down the same way. Returns null until there is
+ * enough to go on; callers then render nothing.
  */
-export function useEta(fraction: number, active: boolean, projectedMs?: number): string | null {
+export function useEta({ fraction, remainingMs: projectedMs }: Pick<ConversionProgress, 'fraction' | 'remainingMs'>): string | null {
+  const active = fraction !== undefined
   const [eta, setEta] = useState<string | null>(null)
   const startRef = useRef<ProgressPoint | null>(null)
   const sampleRef = useRef<ProgressPoint | null>(null)
@@ -26,7 +31,7 @@ export function useEta(fraction: number, active: boolean, projectedMs?: number):
   }, [projectedMs, active])
 
   useEffect(() => {
-    if (!active) {
+    if (fraction === undefined) {
       startRef.current = null
       sampleRef.current = null
       movingRef.current = false
@@ -39,15 +44,14 @@ export function useEta(fraction: number, active: boolean, projectedMs?: number):
       return
     }
     if (point.fraction <= (sampleRef.current ?? start).fraction) return
-    // The clock starts at the first movement: loading the engine or reading
-    // the input before it isn't slow progress.
+    // The clock starts at the first movement: starting ffmpeg isn't slow progress.
     if (!movingRef.current) {
       movingRef.current = true
       startRef.current = point
       return
     }
     sampleRef.current = point
-  }, [fraction, active])
+  }, [fraction])
 
   useEffect(() => {
     if (!active) return

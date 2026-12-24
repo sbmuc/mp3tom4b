@@ -38,16 +38,14 @@ import DropPrompt from '@/components/DropPrompt'
 import ChapterTools from '@/components/ChapterTools'
 import SeriesDescriptionFields from '@/components/SeriesDescriptionFields'
 import { takeEditorHandoff } from '@/lib/handoff'
-import { timedRows } from '@/lib/audio/chapterList'
+import { chapterRow, checkRows, formatClock, rowStartMs, timedRows, type ChapterRow, type RowProblem } from '@/lib/audio/chapterList'
 
 const ACCEPTED_EXTENSIONS = ['.m4b', '.m4a']
 const GENRES: Genre[] = ['Audiobook', 'Podcast', 'Lecture', 'Other']
 const idleProgress: ConversionProgress = { status: 'idle', percent: 0, label: '' }
 
-interface Row {
+interface Row extends ChapterRow {
   id: string
-  timeStr: string
-  title: string
 }
 
 function hasAcceptedExtension(name: string): boolean {
@@ -61,28 +59,6 @@ function fileBaseName(name: string): string {
 
 function sanitizeFilename(value: string): string {
   return value.replace(/[\\/:*?"<>|]+/g, '_').replace(/\s+/g, ' ').trim()
-}
-
-function formatTimecode(ms: number): string {
-  const s = Math.max(0, Math.floor(ms / 1000))
-  const h = Math.floor(s / 3600)
-  const m = Math.floor((s % 3600) / 60)
-  const sec = s % 60
-  return `${h}:${String(m).padStart(2, '0')}:${String(sec).padStart(2, '0')}`
-}
-
-/** Parse "H:MM:SS", "MM:SS", or plain seconds → ms, or null if invalid. */
-function parseTimecode(str: string): number | null {
-  const parts = str.trim().split(':').map((p) => p.trim())
-  if (parts.length === 0 || parts.length > 3) return null
-  if (parts.some((p) => p === '' || !/^\d+(\.\d+)?$/.test(p))) return null
-  const n = parts.map(Number)
-  let sec: number
-  if (n.length === 1) sec = n[0]
-  else if (n.length === 2) sec = n[0] * 60 + n[1]
-  else sec = n[0] * 3600 + n[1] * 60 + n[2]
-  if (!Number.isFinite(sec) || sec < 0) return null
-  return Math.round(sec * 1000)
 }
 
 export default function M4bEditor() {
@@ -112,7 +88,7 @@ export default function M4bEditor() {
   const isRunning = isWorking(progress.status)
 
   useWakeLock(isRunning)
-  const eta = useEta(progress.percent / 100, isRunning)
+  const eta = useEta(progress)
 
   useEffect(() => {
     if (!isRunning) return
@@ -191,11 +167,12 @@ export default function M4bEditor() {
     try {
       // probeM4bInfo throws for a file without audio it can read, as the compressor's does.
       const [chaps, meta] = await Promise.all([probeChapters(candidate), extractMetadata(candidate), probeM4bInfo(candidate)])
-      setDurationMs(meta.durationMs ?? (chaps.length ? chaps[chaps.length - 1].endMs : 0))
+      const dur = meta.durationMs ?? (chaps.length ? chaps[chaps.length - 1].endMs : 0)
+      setDurationMs(dur)
 
       setRows(
         chaps.length > 0
-          ? chaps.map((c) => ({ id: crypto.randomUUID(), timeStr: formatTimecode(c.startMs), title: c.title }))
+          ? chaps.map((c) => ({ id: crypto.randomUUID(), ...chapterRow(c, dur) }))
           : [{ id: crypto.randomUUID(), timeStr: '0:00:00', title: 'Chapter 1' }],
       )
 
@@ -229,9 +206,7 @@ export default function M4bEditor() {
   const removeRow = (id: string) => setRows((rs) => rs.filter((r) => r.id !== id))
   const addRow = () => setRows((rs) => [...rs, { id: crypto.randomUUID(), timeStr: '', title: `Chapter ${rs.length + 1}` }])
   const sortRows = () =>
-    setRows((rs) =>
-      [...rs].sort((a, b) => (parseTimecode(a.timeStr) ?? Infinity) - (parseTimecode(b.timeStr) ?? Infinity)),
-    )
+    setRows((rs) => [...rs].sort((a, b) => (rowStartMs(a) ?? Infinity) - (rowStartMs(b) ?? Infinity)))
 
   // ---- cover actions ----
   const replaceCover = async (f: File) => {
@@ -257,42 +232,20 @@ export default function M4bEditor() {
   // ---- validation ----
   // Per-row problems, so the offending chapter is marked in place rather than
   // only summarised next to the Save button (hard to find in a long list).
-  const rowIssues = (() => {
-    const issues = new Map<string, string>()
-    const seen = new Set<number>()
-    for (const r of rows) {
-      const ms = parseTimecode(r.timeStr)
-      if (ms === null) {
-        issues.set(r.id, 'Not a valid time — use H:MM:SS')
-        continue
-      }
-      if (durationMs > 0 && ms >= durationMs) {
-        issues.set(r.id, `Past the end of the book (${formatTimecode(durationMs)})`)
-        continue
-      }
-      if (seen.has(ms)) {
-        issues.set(r.id, 'Another chapter already starts at this time')
-        continue
-      }
-      seen.add(ms)
-    }
-    return issues
-  })()
-
-  const parsedStarts = rows.map((r) => parseTimecode(r.timeStr))
-  const anyInvalidTime = parsedStarts.some((s) => s === null)
-  const sortedStarts = parsedStarts.filter((s): s is number => s !== null).sort((a, b) => a - b)
-  const startsIncreasing = sortedStarts.every((v, i) => i === 0 || v > sortedStarts[i - 1])
-  const hasZero = sortedStarts[0] === 0
-  const withinDuration = durationMs > 0 ? sortedStarts.every((v) => v < durationMs) : true
+  const { starts: startsMs, problems } = checkRows(rows, durationMs)
+  const issueText: Record<RowProblem, string> = {
+    'not-a-time': 'Not a valid time — use H:MM:SS',
+    'past-end': `Past the end of the book (${formatClock(durationMs)})`,
+    taken: 'Another chapter already starts at this time',
+  }
   const yearOk = isValidYear(metadata.year)
 
   let invalidReason: string | null = null
   if (rows.length === 0) invalidReason = 'Add at least one chapter.'
-  else if (anyInvalidTime) invalidReason = 'Every chapter needs a valid time (e.g. 1:23:45).'
-  else if (!hasZero) invalidReason = 'The first chapter must start at 0:00:00.'
-  else if (!startsIncreasing) invalidReason = 'Chapter times must be unique and increasing.'
-  else if (!withinDuration) invalidReason = `Chapter times must be within the book length (${formatTimecode(durationMs)}).`
+  else if (problems.includes('not-a-time')) invalidReason = 'Every chapter needs a valid time (e.g. 1:23:45).'
+  else if (!startsMs.includes(0)) invalidReason = 'The first chapter must start at 0:00:00.'
+  else if (problems.includes('taken')) invalidReason = 'Chapter times must be unique and increasing.'
+  else if (problems.includes('past-end')) invalidReason = `Chapter times must be within the book length (${formatClock(durationMs)}).`
   else if (!yearOk) invalidReason = YEAR_PROBLEM
   const canSave = invalidReason === null
 
@@ -301,7 +254,8 @@ export default function M4bEditor() {
     cancelledRef.current = false
     setResultBlob(null)
     const startedAt = Date.now()
-    const chapters = rows.map((r) => ({ startMs: parseTimecode(r.timeStr) ?? 0, title: r.title }))
+    const { starts } = checkRows(rows, durationMs)
+    const chapters = rows.map((r, i) => ({ startMs: starts[i] ?? 0, title: r.title }))
     // The same figures for a save and a failed one, so failures can be told apart.
     const shape = {
       chapterCount: chapters.length,
@@ -424,7 +378,7 @@ export default function M4bEditor() {
               <p className="truncate font-medium text-zinc-900 dark:text-zinc-100">{file.name}</p>
               <p className="mt-1 font-mono text-xs text-zinc-500 dark:text-zinc-400">
                 {formatBytes(file.size)}
-                {durationMs > 0 && ` · ${formatTimecode(durationMs)}`} · audio is copied, not re-encoded
+                {durationMs > 0 && ` · ${formatClock(durationMs)}`} · audio is copied, not re-encoded
               </p>
             </div>
             <button
@@ -552,7 +506,7 @@ export default function M4bEditor() {
 
             <ChapterTools<Row[]>
               idPrefix="edit-chapters"
-              chapters={rows.map((r) => ({ title: r.title, startMs: parseTimecode(r.timeStr) }))}
+              chapters={rows.map((r, i) => ({ title: r.title, startMs: startsMs[i] }))}
               onTitles={(titles) => setRows((rs) => rs.map((r, i) => ({ ...r, title: titles[i] ?? r.title })))}
               onTimedList={(list) => {
                 const { rows: next, leftOut } = timedRows(list, durationMs)
@@ -565,8 +519,9 @@ export default function M4bEditor() {
             />
 
             <ul className="flex flex-col gap-2">
-              {rows.map((r) => {
-                const issue = rowIssues.get(r.id)
+              {rows.map((r, i) => {
+                const problem = problems[i]
+                const issue = problem ? issueText[problem] : undefined
                 return (
                   <li key={r.id} className={`rounded-lg border bg-zinc-50 px-3 py-2 dark:bg-zinc-900 ${
                     issue ? 'border-rose-300 dark:border-rose-800' : 'border-zinc-200 dark:border-zinc-800'
@@ -604,7 +559,8 @@ export default function M4bEditor() {
               })}
             </ul>
             <p className="mt-2 text-xs text-zinc-500 dark:text-zinc-400">
-              Times are measured from the start of the book (H:MM:SS). The list reorders itself by time as you edit.
+              Times are measured from the start of the book (H:MM:SS). The list reorders itself by time as you edit. It
+              shows whole seconds; a chapter whose time you don&apos;t change keeps its exact start.
             </p>
           </section>
 

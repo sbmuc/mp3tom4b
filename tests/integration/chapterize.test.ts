@@ -95,6 +95,22 @@ describe('chapterizeFile — parallel path', () => {
     expectChaptersMatchAudio(a, specs, { maxLeadMs: SPLIT_LEAD_MS })
   })
 
+  // Marks a file has can be closer together than one MP3 frame. Cut there, a
+  // piece had no audio in it and the run failed ("ffmpeg exited with code 1").
+  it('takes two chapters a few milliseconds apart', async () => {
+    const specs = TEN_ODD_CHAPTERS.slice(0, 3)
+    const second = Math.round(specs[0].sec * 1000)
+    const a = await analyze(await chapterize(specs, 'mp3', { extraStartsMs: [second + 5, second + 20] }))
+    expect(a.decodeErrors).toEqual([])
+    const starts = a.chapters.map((c) => c.startMs)
+    expect(starts).toHaveLength(5)
+    expect(starts).toEqual([...starts].sort((x, y) => x - y))
+    for (const start of starts.slice(1, 4)) {
+      expect(start).toBeGreaterThan(second - 30)
+      expect(start).toBeLessThan(second + 60)
+    }
+  })
+
   it('keeps the chapters on the audio for a long WAV', async () => {
     const specs = TEN_ODD_CHAPTERS
     const a = await analyze(await chapterize(specs, 'wav'))

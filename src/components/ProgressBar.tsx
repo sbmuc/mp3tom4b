@@ -7,11 +7,6 @@ import { useWakeLock } from '@/lib/hooks/useWakeLock'
 import { isWorking } from '@/lib/progress'
 import ToolError from '@/components/ToolError'
 
-// Encoding occupies global percent range 10–80; the time left is projected
-// over that step only, where nearly all the time goes.
-const ENC_START = 10
-const ENC_SPAN = 80 - ENC_START
-
 export default function ProgressBar() {
   const progress = useConversionStore((s) => s.progress)
   const setProgress = useConversionStore((s) => s.setProgress)
@@ -34,11 +29,7 @@ export default function ProgressBar() {
   // (which can pause the wasm worker and break long-running conversions).
   useWakeLock(isActive)
 
-  const eta = useEta(
-    progress.fraction ?? (progress.percent - ENC_START) / ENC_SPAN,
-    progress.status === 'encoding',
-    progress.remainingMs,
-  )
+  const eta = useEta(progress)
 
   if (progress.status === 'idle' || progress.status === 'done') return null
 

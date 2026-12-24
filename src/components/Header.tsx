@@ -7,7 +7,9 @@ const navLinkClass =
 export default function Header() {
   return (
     <header className="border-b border-zinc-200 bg-white dark:border-zinc-800 dark:bg-zinc-950">
-      <div className="relative mx-auto flex max-w-5xl items-center justify-between px-4 py-2">
+      {/* On one line down to 352px (most phones are 360 or wider); narrower, or with
+          larger text, the menu goes to a line of its own. It used to stick out. */}
+      <div className="relative mx-auto flex max-w-5xl flex-wrap items-center justify-between px-4 py-2">
         <Link
           href="/"
           className="group inline-flex min-h-[44px] items-baseline gap-0.5 text-xl font-semibold tracking-tight"
@@ -16,7 +18,7 @@ export default function Header() {
           <span className="text-accent-700 dark:text-accent-500">m4b</span>
         </Link>
 
-        <nav className="flex items-center gap-4 text-sm text-zinc-500 dark:text-zinc-400">
+        <nav className="flex flex-wrap items-center gap-x-2 text-sm text-zinc-500 min-[390px]:gap-x-4 dark:text-zinc-400">
           <ToolsMenu className={navLinkClass} />
           <Link href="/about" className={navLinkClass}>
             About

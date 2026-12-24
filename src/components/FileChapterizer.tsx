@@ -62,7 +62,7 @@ import { pickCover, IMAGE_ACCEPT, isDecodableImage } from '@/lib/image/validate'
 import { formatBytes, formatDuration } from '@/lib/audio/format'
 import { safeFileName } from '@/lib/format/fileName'
 import { EMPTY_METADATA, type Bitrate, type ConversionMetadata, type ConversionProgress, type Genre } from '@/types'
-import { timedRows } from '@/lib/audio/chapterList'
+import { checkRows, formatClock, rowStartMs, timedRows, type ChapterRow, type RowProblem } from '@/lib/audio/chapterList'
 import ChapterTools from '@/components/ChapterTools'
 import SeriesDescriptionFields from '@/components/SeriesDescriptionFields'
 import OutputPreview from '@/components/OutputPreview'
@@ -81,10 +81,8 @@ const idleProgress: ConversionProgress = { status: 'idle', percent: 0, label: ''
 // Said when the file can't be read any more as Create is clicked.
 const FILE_CHANGED = SOURCE_CHANGED_ADD_AGAIN.charAt(0).toUpperCase() + SOURCE_CHANGED_ADD_AGAIN.slice(1)
 
-interface Row {
+interface Row extends ChapterRow {
   id: string
-  timeStr: string
-  title: string
 }
 
 function hasAcceptedExtension(name: string): boolean {
@@ -109,30 +107,8 @@ function previewType(file: File): string {
   return file.type
 }
 
-function formatTimecode(ms: number): string {
-  const s = Math.max(0, Math.floor(ms / 1000))
-  const h = Math.floor(s / 3600)
-  const m = Math.floor((s % 3600) / 60)
-  const sec = s % 60
-  return `${h}:${String(m).padStart(2, '0')}:${String(sec).padStart(2, '0')}`
-}
-
-/** Parse "H:MM:SS", "MM:SS", or plain seconds → ms, or null if invalid. */
-function parseTimecode(str: string): number | null {
-  const parts = str.trim().split(':').map((p) => p.trim())
-  if (parts.length === 0 || parts.length > 3) return null
-  if (parts.some((p) => p === '' || !/^\d+(\.\d+)?$/.test(p))) return null
-  const n = parts.map(Number)
-  let sec: number
-  if (n.length === 1) sec = n[0]
-  else if (n.length === 2) sec = n[0] * 60 + n[1]
-  else sec = n[0] * 3600 + n[1] * 60 + n[2]
-  if (!Number.isFinite(sec) || sec < 0) return null
-  return Math.round(sec * 1000)
-}
-
 const rowsFromStarts = (starts: number[]): Row[] =>
-  starts.map((ms, i) => ({ id: crypto.randomUUID(), timeStr: formatTimecode(ms), title: `Chapter ${i + 1}` }))
+  starts.map((ms, i) => ({ id: crypto.randomUUID(), timeStr: formatClock(ms), title: `Chapter ${i + 1}` }))
 
 /** What is in the rows, to see whether they changed. */
 const rowsKey = (rows: Row[]) => JSON.stringify(rows.map((r) => [r.timeStr, r.title]))
@@ -232,7 +208,7 @@ export default function FileChapterizer() {
   const isEncoding = isBusy && !isDetecting
 
   useWakeLock(isBusy)
-  const eta = useEta(progress.percent / 100, isBusy)
+  const eta = useEta(progress)
 
   useEffect(() => {
     if (!isBusy) return
@@ -496,9 +472,7 @@ export default function FileChapterizer() {
   const removeRow = (id: string) => setRows((rs) => rs.filter((r) => r.id !== id))
   const addRow = () => setRows((rs) => [...rs, { id: crypto.randomUUID(), timeStr: '', title: `Chapter ${rs.length + 1}` }])
   const sortRows = () =>
-    setRows((rs) =>
-      [...rs].sort((a, b) => (parseTimecode(a.timeStr) ?? Infinity) - (parseTimecode(b.timeStr) ?? Infinity)),
-    )
+    setRows((rs) => [...rs].sort((a, b) => (rowStartMs(a) ?? Infinity) - (rowStartMs(b) ?? Infinity)))
 
   // ---- generators ----
   /** Put a new list in the place of the one there, which Undo brings back. */
@@ -521,7 +495,7 @@ export default function FileChapterizer() {
     if (durationMs <= 0) return
     const num = Number(equalValue)
     if (!Number.isFinite(num) || num <= 0) return
-    // Chapter times are whole seconds, so two marks can't share a second.
+    // The chapters made here start on whole seconds, so two can't share one.
     // Cap the split accordingly, otherwise the generator would produce duplicate
     // times that its own validation immediately rejects.
     const maxChapters = Math.max(1, Math.floor(durationMs / 1000))
@@ -541,8 +515,8 @@ export default function FileChapterizer() {
   }
 
   // What to look for: a number of chapters, or else pauses of some length.
-  // Chapter times are whole seconds, so no more chapters than seconds, and
-  // none shorter than one.
+  // The chapters found start on whole seconds, so no more chapters than
+  // seconds, and none shorter than one.
   const wantedCount = Math.min(Math.floor(Number(chapterCount)), Math.floor(durationMs / 1000))
   const byCount = wantedCount >= 2
   const silenceSettings = (): SilenceSettings => {
@@ -629,45 +603,21 @@ export default function FileChapterizer() {
   // ---- validation ----
   // Per-row problems, so the offending chapter is marked in place rather than
   // only summarised next to the Convert button (hard to find in a long list).
-  const startsMs = rows.map((r) => parseTimecode(r.timeStr))
+  const { starts: startsMs, problems } = checkRows(rows, durationMs)
   const lengthsMs = chapterLengthsMs(startsMs, durationMs)
-
-  const rowIssues = (() => {
-    const issues = new Map<string, string>()
-    const seen = new Set<number>()
-    for (const r of rows) {
-      const ms = parseTimecode(r.timeStr)
-      if (ms === null) {
-        issues.set(r.id, 'Not a valid time — use H:MM:SS')
-        continue
-      }
-      if (durationMs > 0 && ms >= durationMs) {
-        issues.set(r.id, `Past the end of the file (${formatTimecode(durationMs)})`)
-        continue
-      }
-      if (seen.has(ms)) {
-        issues.set(r.id, 'Another chapter already starts at this time')
-        continue
-      }
-      seen.add(ms)
-    }
-    return issues
-  })()
-
-  const parsedStarts = rows.map((r) => parseTimecode(r.timeStr))
-  const anyInvalidTime = parsedStarts.some((s) => s === null)
-  const sortedStarts = parsedStarts.filter((s): s is number => s !== null).sort((a, b) => a - b)
-  const startsIncreasing = sortedStarts.every((v, i) => i === 0 || v > sortedStarts[i - 1])
-  const hasZero = sortedStarts[0] === 0
-  const withinDuration = durationMs > 0 ? sortedStarts.every((v) => v < durationMs) : true
+  const issueText: Record<RowProblem, string> = {
+    'not-a-time': 'Not a valid time — use H:MM:SS',
+    'past-end': `Past the end of the file (${formatClock(durationMs)})`,
+    taken: 'Another chapter already starts at this time',
+  }
   const yearOk = isValidYear(metadata.year)
 
   let invalidReason: string | null = null
   if (rows.length === 0) invalidReason = 'Add at least one chapter.'
-  else if (anyInvalidTime) invalidReason = 'Every chapter needs a valid time (e.g. 1:23:45).'
-  else if (!hasZero) invalidReason = 'The first chapter must start at 0:00:00.'
-  else if (!startsIncreasing) invalidReason = 'Chapter times must be unique and increasing.'
-  else if (!withinDuration) invalidReason = `Chapter times must be within the length (${formatTimecode(durationMs)}).`
+  else if (problems.includes('not-a-time')) invalidReason = 'Every chapter needs a valid time (e.g. 1:23:45).'
+  else if (!startsMs.includes(0)) invalidReason = 'The first chapter must start at 0:00:00.'
+  else if (problems.includes('taken')) invalidReason = 'Chapter times must be unique and increasing.'
+  else if (problems.includes('past-end')) invalidReason = `Chapter times must be within the length (${formatClock(durationMs)}).`
   else if (!metadata.title.trim()) invalidReason = 'Enter a title for the audiobook.'
   else if (!yearOk) invalidReason = YEAR_PROBLEM
   const canConvert = invalidReason === null
@@ -694,7 +644,8 @@ export default function FileChapterizer() {
     setResultBlob(null)
     const startedAt = Date.now()
     try {
-      const chapters = rows.map((r) => ({ startMs: parseTimecode(r.timeStr) ?? 0, title: r.title }))
+      const { starts } = checkRows(rows, durationMs)
+      const chapters = rows.map((r, i) => ({ startMs: starts[i] ?? 0, title: r.title }))
       const blob = await chapterizeFile({
         file,
         chapters,
@@ -821,7 +772,7 @@ export default function FileChapterizer() {
               <p className="truncate font-medium text-zinc-900 dark:text-zinc-100">{file.name}</p>
               <p className="mt-1 font-mono text-xs text-zinc-500 dark:text-zinc-400">
                 {formatBytes(file.size)}
-                {durationMs > 0 && ` · ${formatTimecode(durationMs)}`}
+                {durationMs > 0 && ` · ${formatClock(durationMs)}`}
               </p>
               {addedAgain && (
                 <p role="status" className="mt-1 text-xs text-emerald-700 dark:text-emerald-400">
@@ -969,7 +920,8 @@ export default function FileChapterizer() {
 
             <ul className="flex flex-col gap-2">
               {rows.map((r, i) => {
-                const issue = rowIssues.get(r.id)
+                const problem = problems[i]
+                const issue = problem ? issueText[problem] : undefined
                 const startMs = startsMs[i]
                 const lengthMs = lengthsMs[i]
                 const playing = playingId === r.id
@@ -1011,7 +963,7 @@ export default function FileChapterizer() {
                       {playing ? (
                         <span className="text-accent-700 dark:text-accent-400">
                           <span className="sr-only">Playing at </span>
-                          {formatTimecode(playedSec * 1000)}
+                          {formatClock(playedSec * 1000)}
                         </span>
                       ) : lengthMs != null ? (
                         <span className="text-zinc-500 dark:text-zinc-400">
@@ -1028,7 +980,7 @@ export default function FileChapterizer() {
                     {issue && <p className="mt-1 pl-1 text-xs text-rose-600 dark:text-rose-400">{issue}</p>}
                     {playing && (
                       <p className="mt-1 pl-1 font-mono text-xs text-accent-700 sm:hidden dark:text-accent-400">
-                        Playing at {formatTimecode(playedSec * 1000)}
+                        Playing at {formatClock(playedSec * 1000)}
                       </p>
                     )}
                   </li>
@@ -1036,7 +988,8 @@ export default function FileChapterizer() {
               })}
             </ul>
             <p className="mt-2 text-xs text-zinc-500 dark:text-zinc-400">
-              Times are measured from the start of the file (H:MM:SS). The list reorders itself by time as you edit.
+              Times are measured from the start of the file (H:MM:SS). The list reorders itself by time as you edit. It
+              shows whole seconds; a chapter whose time you don&apos;t change keeps its exact start.
               {previewOk && ' The play button plays the file from two seconds before a chapter starts, so you hear whether it starts in the right place.'}
             </p>
           </section>

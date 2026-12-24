@@ -206,11 +206,8 @@ async function scan(
     lines.push(message)
     const elapsed = durationMs > 0 ? elapsedMsFromLog(message) : null
     if (elapsed == null) return
-    emit({
-      status: 'probing',
-      percent: Math.min(99, 5 + Math.round(Math.max(0, Math.min(1, elapsed / durationMs)) * 94)),
-      label: 'Scanning for silence…',
-    })
+    const fraction = Math.max(0, Math.min(1, elapsed / durationMs))
+    emit({ status: 'probing', percent: 5 + Math.round(fraction * 94), label: 'Scanning for silence…', fraction })
   }
 
   emit({ status: 'probing', percent: 4, label: 'Scanning for silence…' })

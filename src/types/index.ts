@@ -139,8 +139,9 @@ export interface ConversionProgress {
   /** Human-readable step label */
   label: string
   /**
-   * Share of the current long step done (0–1), finer than `percent`, weighed
-   * by audio length. Set while encoding, for the time-left estimate.
+   * Share of the tool's long step done (0–1), finer than `percent`, weighed by
+   * audio length. The time left is projected from it (useEta), so only the
+   * step that takes nearly all the time sets it.
    */
   fraction?: number
   /** Time left for that step (ms) when the step can tell better than its pace alone. */

@@ -19,15 +19,15 @@ import {
 } from './concatPlan'
 import { OWN_COVER_ARGS } from './cover'
 import { buildEditMetadata } from './editM4b'
+import { encodeWeights, trackEncode } from './encodePace'
 import { buildJobs, findShortChapters, pauseScanArgs, pickCuts, piecesPerFile, type EncodeJob } from './pieces'
 import { humanizeFfmpegError, noteFailureStep } from './errors'
 import { mountBlobs, ownedBytes, unmount } from './files'
 import { runEncode } from './mono'
 import { decodedAudioSeconds } from './mp4Duration'
 import { probeDurationMs } from './probe'
-import { runFFmpeg } from './run'
+import { runFFmpeg, watchProgress } from './run'
 import { parseSilences } from './silence'
-import { MIN_MEASURED_MS } from '@/lib/format/eta'
 
 // Mutex for the singleton FFmpeg instance. Concurrent calls into the same
 // ffmpeg.wasm instance corrupt its wasm heap (manifests as
@@ -109,44 +109,6 @@ function workerCount(): number {
 }
 
 /**
- * How much each file counts towards the encoding progress: its length, so the
- * bar (and the time left projected from it) moves with the audio done. A
- * 27-minute chapter and an 11-hour file used to count the same, which made
- * the estimate jump between minutes and an hour. A file of unknown length
- * counts as an average one. Pure + testable.
- */
-export function encodeWeights(durationsSec: Array<number | null>): number[] {
-  const known = durationsSec.filter((d): d is number => d != null && d > 0)
-  const average = known.length > 0 ? known.reduce((a, b) => a + b, 0) / known.length : 1
-  return durationsSec.map((d) => (d != null && d > 0 ? d : average))
-}
-
-/**
- * Time left to encode: the files still being encoded and the queue played out
- * over the workers, each file going to whichever worker frees up first, at the
- * pace measured so far (ms per second of audio, per worker). Unlike a
- * straight projection it sees the tail coming: when one long file is left,
- * the other workers sit idle and the end takes longer. Pure + testable.
- */
-export function simulateEncodeMs(o: {
-  /** Time still needed by each file in progress (ms), one per busy worker. */
-  activeMs: number[]
-  /** Audio seconds of each file not started yet, in queue order. */
-  queued: number[]
-  workers: number
-  msPerAudioSec: number
-}): number {
-  const freeAt = [...o.activeMs]
-  while (freeAt.length < o.workers) freeAt.push(0)
-  for (const sec of o.queued) {
-    let next = 0
-    for (let w = 1; w < freeAt.length; w++) if (freeAt[w] < freeAt[next]) next = w
-    freeAt[next] += sec * o.msPerAudioSec
-  }
-  return Math.max(0, ...freeAt)
-}
-
-/**
  * Cut points for the long files: each file that piecesPerFile wants cut is
  * scanned for pauses (a decode pass, fast next to the encode), and cut in
  * the middle of the pauses nearest its even split points. Files with no
@@ -220,64 +182,33 @@ async function encodeJobsParallel(
   const total = jobs.length
   const parts = new Array<Blob>(total)
   const decodedSec = new Array<number | null>(total).fill(null)
-  // Per-job encode progress (0–1). Updated by whichever worker holds the job.
-  const perJob = new Array<number>(total).fill(0)
-  const weights = jobs.map((j) => j.weight)
-  const totalWeight = weights.reduce((a, b) => a + b, 0) || 1
   // Jobs left per file: the label counts files, not pieces.
   const jobsLeft = files.map((_, i) => jobs.filter((j) => j.file === i).length)
   let filesDone = 0
-  // When each job was picked up and finished, for the pace per worker.
-  const startedAt = new Array<number | null>(total).fill(null)
-  const finishedAt = new Array<number | null>(total).fill(null)
-  // Longest first: a long file left to the end kept one worker busy while
-  // the others sat idle. The parts still join in book order.
-  const queue: number[] = Array.from({ length: total }, (_, i) => i).sort((a, b) => weights[b] - weights[a] || a - b)
+  const weights = jobs.map((j) => j.weight)
   const concurrency = Math.min(workers, total)
+  const pace = trackEncode({
+    weights,
+    // Longest first: a long file left to the end kept one worker busy while
+    // the others sat idle. The parts still join in book order.
+    order: jobs.map((_, i) => i).sort((a, b) => weights[b] - weights[a] || a - b),
+    workers: concurrency,
+  })
   // Once a job fails the run is over: the other workers take no new job and
   // report nothing more. Their last report used to come after the failure (the
   // page stops them, and a stopped job still "finished"), and put the bar back
   // over the error message.
   let failed = false
 
-  /** Time left, from the pace so far; undefined until there's enough to go on. */
-  function remainingMs(): number | undefined {
-    const now = Date.now()
-    let busyMs = 0
-    let doneSec = 0
-    for (let i = 0; i < total; i++) {
-      const start = startedAt[i]
-      if (start == null) continue
-      busyMs += (finishedAt[i] ?? now) - start
-      doneSec += perJob[i] * weights[i]
-    }
-    if (busyMs < MIN_MEASURED_MS || doneSec <= 0) return undefined
-    const msPerAudioSec = busyMs / doneSec
-    // A job in progress goes at its own pace once it has shown one: files
-    // differ a lot (22 kHz mono made into 44.1 kHz stereo took twice as long
-    // per second of audio as a 44.1 kHz stereo file), so the common pace is
-    // only for jobs not started yet.
-    const activeMs: number[] = []
-    for (let i = 0; i < total; i++) {
-      const start = startedAt[i]
-      if (start == null || finishedAt[i] != null) continue
-      const p = perJob[i]
-      const elapsed = now - start
-      const ownPace = p >= 0.02 && elapsed >= MIN_MEASURED_MS ? elapsed / (p * weights[i]) : msPerAudioSec
-      activeMs.push((1 - p) * weights[i] * ownPace)
-    }
-    return simulateEncodeMs({ activeMs, queued: queue.map((i) => weights[i]), workers: concurrency, msPerAudioSec })
-  }
-
   function emitProgress() {
     if (failed) return
-    const fraction = perJob.reduce((sum, p, i) => sum + p * weights[i], 0) / totalWeight
+    const { fraction, remainingMs } = pace.progress()
     emit({
       status: 'encoding',
       percent: Math.min(80, 10 + Math.round(fraction * 70)),
       label: `Encoding files… (${filesDone} of ${files.length} done)`,
       fraction,
-      remainingMs: remainingMs(),
+      remainingMs,
     })
   }
 
@@ -291,9 +222,8 @@ async function encodeJobsParallel(
     }
     try {
       while (!failed) {
-        const idx = queue.shift()
+        const idx = pace.next()
         if (idx === undefined) break
-        startedAt[idx] = Date.now()
 
         const job = jobs[idx]
         const f = files[job.file]
@@ -303,12 +233,11 @@ async function encodeJobsParallel(
 
         // A piece's progress is its own output time over its own length;
         // ffmpeg's share is of the whole input, which a piece never fills.
-        const onProgress = ({ progress, time }: { progress: number; time: number }) => {
-          const share = job.trimmed ? time / 1_000_000 / Math.max(1, job.weight) : progress
-          perJob[idx] = Math.max(0, Math.min(1, share))
+        const report = (share: number) => {
+          pace.update(idx, share)
           emitProgress()
         }
-        worker.on('progress', onProgress)
+        const stopWatching = watchProgress(worker, report, job.trimmed ? Math.max(1, job.weight) : undefined)
 
         // Tag any failure with the chapter + step that crashed so the user
         // sees something more useful than a bare wasm error.
@@ -352,9 +281,8 @@ async function encodeJobsParallel(
           failed = true
           throw err
         } finally {
-          worker.off('progress', onProgress)
-          perJob[idx] = 1
-          finishedAt[idx] = Date.now()
+          stopWatching()
+          pace.finish(idx)
           if (--jobsLeft[job.file] === 0) filesDone++
           emitProgress()
           try { await worker.deleteFile(outPath) } catch { /* ignore */ }
