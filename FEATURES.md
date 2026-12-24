@@ -100,7 +100,7 @@ What mp3tom4b does today, in present tense. No history, no roadmap — see [CHAN
 
 - Available at `/m4b-to-mp3`: drop a finished `.m4b` / `.m4a` and it is probed in-browser for its chapter list. A file with no audio ffmpeg can read (empty, cut off mid-download, or not an MP4) is refused right away, as in the compressor (`probeM4bInfo`, `UNREADABLE_M4B`).
 - Each chapter is re-encoded to an MP3 (64 / 96 / 128 kbps), named and numbered by chapter, and the set is bundled into a ZIP for download. The bar moves with the audio done: each chapter counts for its length, and it moves inside a chapter too. Names are cut at about 80 characters, at a word (`safeFileName` in `src/lib/format/fileName.ts`), so the ZIP unzips on every system; the full title stays in the MP3's tags.
-- A chapter that the next one starts at the same moment as (a part's heading) has no audio of its own and gets no MP3 (`chaptersWithAudio`).
+- A chapter that starts at the same moment as the next one (a part's heading) has no audio of its own and gets no MP3 (`chaptersWithAudio`).
 - A file without chapters is exported as a single MP3.
 - Each MP3 is tagged with the chapter title, a track number, and the book's title/author (album/artist).
 - Runs entirely in the browser via WebAssembly — the audiobook is never uploaded.
