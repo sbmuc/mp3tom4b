@@ -231,13 +231,16 @@ async function encodeJobsParallel(
         const inPath = inputName(job.file, ext)
         const outPath = encodedName(idx)
 
-        // A piece's progress is its own output time over its own length;
-        // ffmpeg's share is of the whole input, which a piece never fills.
+        // Progress is the output's time over the job's own length. ffmpeg's
+        // share is of the whole input, which a piece never fills, and its idea
+        // of the length is a guess for an MP3 without one in its header.
         const report = (share: number) => {
-          pace.update(idx, share)
+          // A piece from further on in a file: ffmpeg is still reading up to it.
+          if (job.trimmed && share === 0) pace.restart(idx)
+          else pace.update(idx, share)
           emitProgress()
         }
-        const stopWatching = watchProgress(worker, report, job.trimmed ? Math.max(1, job.weight) : undefined)
+        const stopWatching = watchProgress(worker, report, Math.max(1, job.weight))
 
         // Tag any failure with the chapter + step that crashed so the user
         // sees something more useful than a bare wasm error.

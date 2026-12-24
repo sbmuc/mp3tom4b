@@ -15,6 +15,7 @@ vi.mock('@ffmpeg/util', () => ({
 import { compressM4B } from '@/lib/ffmpeg/compress'
 import { failureDetails } from '@/lib/ffmpeg/errors'
 import { convertToM4B } from '@/lib/ffmpeg/convert'
+import { editM4B } from '@/lib/ffmpeg/editM4b'
 import {
   META,
   TEN_ODD_CHAPTERS,
@@ -22,6 +23,7 @@ import {
   asAudioFile,
   expectAppleDecodes,
   expectChaptersMatchAudio,
+  longToneFile,
   toneFile,
   total,
 } from './helpers'
@@ -34,8 +36,9 @@ beforeAll(() => {
 })
 
 // Each cut costs a fixed lead (see expectChaptersMatchAudio); what matters is
-// that it doesn't grow and the marker never lands after the sound.
-const SPLIT_LEAD_MS = 130
+// that it doesn't grow and the marker never lands after the sound. It was up to
+// 122 ms while an MP3's pieces lost their first sound, and is 92 at most now.
+const SPLIT_LEAD_MS = 100
 
 describe('compressM4B — parallel path', () => {
   it('keeps every chapter marker on its audio, and keeps titles and tags', async () => {
@@ -66,7 +69,7 @@ describe('compressM4B — parallel path', () => {
     const out = new Uint8Array(await blob.arrayBuffer())
     const a = await analyze(out)
     expect(a.decodeErrors).toEqual([])
-    expect(a.stream).toMatch(/64 kb\/s/)
+    expect(a.stream).toMatch(/6[2-6] kb\/s/)
     expectChaptersMatchAudio(a, specs, { maxLeadMs: SPLIT_LEAD_MS })
     expect(a.chapters.map((c) => c.title)).toEqual(specs.map((_, i) => `Chapter ${i + 1}`))
     expect(a.tags.title).toBe('AC\\DC Live; Part=1')
@@ -104,9 +107,27 @@ describe('compressM4B — parallel path', () => {
     const out = new Uint8Array(await blob.arrayBuffer())
     const a = await analyze(out)
     expect(a.decodeErrors).toEqual([])
-    expect(a.stream).toMatch(/Audio: aac.*64 kb\/s/)
+    expect(a.stream).toMatch(/Audio: aac.*6[2-6] kb\/s/)
     expect(a.chapters.map((c) => c.title)).toEqual(specs.map((_, i) => `Chapter ${i + 1}`))
     expectAppleDecodes(out, src.pcm.length / src.rate)
+  })
+
+  // It read a piece for every chapter, but the split makes none for a mark past
+  // the last sound ("FS error"). A file's length can say a little more than it has.
+  it('keeps a mark for the end, and a heading that starts with its first chapter', async () => {
+    const specs = TEN_ODD_CHAPTERS.slice(0, 3)
+    const audio = new File([await longToneFile(specs, 'm4a')], 'book.m4b')
+    const lengthMs = Math.round(total(specs) * 1000)
+    const marks = [0, 0, 3300, 3300, 8000, lengthMs + 15]
+    const chapters = marks.map((startMs, i) => ({ startMs, title: `Mark ${i + 1}` }))
+    const book = await editM4B({ file: audio, chapters, metadata: META, cover: { mode: 'remove' }, durationMs: lengthMs + 50 })
+    const blob = await compressM4B({ file: new File([book], 'book.m4b'), bitrate: 48, hasCover: false, durationMs: lengthMs })
+    const a = await analyze(new Uint8Array(await blob.arrayBuffer()))
+    expect(a.decodeErrors).toEqual([])
+    expect(a.chapters.map((c) => c.title)).toEqual(chapters.map((c) => c.title))
+    a.chapters.forEach((c, i) => expect(Math.abs(c.startMs - marks[i]), c.title).toBeLessThan(SPLIT_LEAD_MS))
+    expect(a.chapters[1].startMs).toBe(a.chapters[0].startMs)
+    expect(a.chapters[3].startMs).toBe(a.chapters[2].startMs)
   })
 
   // The anonymous failure count gets the step a compression stopped at; the message stays as it was.

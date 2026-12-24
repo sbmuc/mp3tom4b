@@ -52,8 +52,7 @@ export interface EncodeProgress {
 
 /**
  * Hands out an encode's jobs to its workers, in `order`, and tells how far the
- * whole is. `weights`: how much work each job is, in seconds of audio, or in
- * bytes for pieces of one file.
+ * whole is. `weights`: how much audio each job is.
  */
 export function trackEncode({ weights, order, workers }: { weights: number[]; order: number[]; workers: number }) {
   const queue = [...order]
@@ -95,9 +94,20 @@ export function trackEncode({ weights, order, workers }: { weights: number[]; or
       if (job !== undefined) startedAt[job] = Date.now()
       return job
     },
-    /** How much of a job is done (0–1). */
+    /**
+     * How much of a job is done (0–1). Never less than before: a mono job that
+     * has to be done again (see mono.ts) took the bar back to the start of it.
+     */
     update(job: number, share: number): void {
-      shares[job] = share
+      shares[job] = Math.max(shares[job], share)
+    },
+    /**
+     * Measure the job's pace from now: so far it only read up to its own part of
+     * a long file. That takes seconds, and counted as very slow encoding it made
+     * the time left far too long.
+     */
+    restart(job: number): void {
+      startedAt[job] = Date.now()
     },
     finish(job: number): void {
       shares[job] = 1

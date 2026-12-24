@@ -8,7 +8,7 @@ import { encodeWeights } from './encodePace'
 import { loadEngine } from './engine'
 import { humanizeFfmpegError } from './errors'
 import { mountBlobs, takeBytes, unmount } from './files'
-import type { Chapter } from './splitChapters'
+import { chaptersWithAudio, type Chapter } from './splitChapters'
 import { runFFmpeg, watchProgress } from './run'
 
 // The source is mounted, not copied in (see files.ts).
@@ -81,7 +81,8 @@ function fileBaseName(name: string): string {
  * uploaded.
  */
 export async function splitM4B(opts: SplitOptions): Promise<SplitResult> {
-  const { file, bitrate, chapters, meta, onProgress } = opts
+  const { file, bitrate, meta, onProgress } = opts
+  const chapters = chaptersWithAudio(opts.chapters)
   const emit = (p: ConversionProgress) => onProgress?.(p)
 
   emit({ status: 'loading-ffmpeg', percent: 2, label: ffmpegLoadingLabel() })

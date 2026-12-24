@@ -8,7 +8,6 @@ import {
   copySegmentExtension,
   mayStreamCopy,
   parseSegmentList,
-  parseSegmentStarts,
   pickEncodeTarget,
   placeFiles,
   remapThroughSegments,
@@ -133,27 +132,6 @@ describe('buildTimedConcatList', () => {
 
   it('leaves the duration out for a part whose length is unknown', () => {
     expect(buildTimedConcatList([{ name: 'enc_0.m4a', durationSec: null }])).toBe("file 'enc_0.m4a'\n")
-  })
-})
-
-describe('parseSegmentStarts', () => {
-  const csv = 'ch_seg_000.mp3,0.000000,3.317551\nch_seg_001.mp3,3.317551,8.019592\nch_seg_002.mp3,8.019592,10.031020\n'
-
-  it('reads where each piece really starts, in ms', () => {
-    const starts = parseSegmentStarts(csv, 3)!
-    expect(starts[0]).toBe(0)
-    expect(starts[1]).toBeCloseTo(3317.551, 6)
-    expect(starts[2]).toBeCloseTo(8019.592, 6)
-  })
-
-  it('copes with commas in the file name', () => {
-    expect(parseSegmentStarts('a,b.m4a,1.5,2.0\n', 1)).toEqual([1500])
-  })
-
-  it('returns null when the row count does not match or a time is unreadable', () => {
-    expect(parseSegmentStarts(csv, 4)).toBeNull()
-    expect(parseSegmentStarts('x.m4a,abc,1\n', 1)).toBeNull()
-    expect(parseSegmentStarts('', 1)).toBeNull()
   })
 })
 

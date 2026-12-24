@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import type { FFmpeg } from '@ffmpeg/ffmpeg'
 import { channelsCancelOut, MONO_MIX, MONO_MIX_RIGHT_TURNED_OVER, runEncode } from '@/lib/ffmpeg/mono'
 
@@ -67,14 +67,18 @@ describe('runEncode', () => {
 
   it('mixes once when there is sound left', async () => {
     const { ffmpeg, commands, listeners } = fake(run('stereo', '-19.2', '-20.5'))
-    await runEncode(ffmpeg, args, true)
+    const onAgain = vi.fn()
+    await runEncode(ffmpeg, args, true, onAgain)
+    expect(onAgain).not.toHaveBeenCalled()
     expect(commands).toEqual([['-v', 'info', '-i', 'in', '-af', MONO_MIX, 'out']])
     expect(listeners.size).toBe(0)
   })
 
-  it('encodes again with the right channel turned over when the mix cancelled out', async () => {
+  it('encodes again with the right channel turned over when the mix cancelled out, and says so first', async () => {
     const { ffmpeg, commands } = fake(run('stereo', '-18.4', '-inf'))
-    await runEncode(ffmpeg, args, true)
+    const doneWhenAgain: number[] = []
+    await runEncode(ffmpeg, args, true, () => doneWhenAgain.push(commands.length))
+    expect(doneWhenAgain).toEqual([1])
     expect(commands).toHaveLength(2)
     expect(commands[1]).toEqual(['-i', 'in', '-af', MONO_MIX_RIGHT_TURNED_OVER, 'out'])
   })

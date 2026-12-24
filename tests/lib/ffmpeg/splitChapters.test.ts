@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { parseChapters } from '@/lib/ffmpeg/splitChapters'
+import { chaptersWithAudio, parseChapters } from '@/lib/ffmpeg/splitChapters'
 
 const MS_DUMP = `;FFMETADATA1
 title=My Book
@@ -62,5 +62,26 @@ START=0
 END=500
 `)
     expect(chapters).toEqual([{ title: '', startMs: 0, endMs: 500 }])
+  })
+})
+
+describe('chaptersWithAudio', () => {
+  const ch = (title: string, startMs: number, endMs: number) => ({ title, startMs, endMs })
+
+  it('leaves out a chapter that the next one starts at the same moment as: its file would have no sound', () => {
+    // A part's heading and its first chapter, as our own editor and others write them.
+    const book = [ch('Part One', 0, 0), ch('Chapter 1', 0, 60_000), ch('Part Two', 60_000, 60_000), ch('Chapter 2', 60_000, 90_000)]
+    expect(chaptersWithAudio(book).map((c) => c.title)).toEqual(['Chapter 1', 'Chapter 2'])
+  })
+
+  it('goes by the starts: some books give the heading the same end as its chapter', () => {
+    const book = [ch('Part One', 0, 60_000), ch('Chapter 1', 0, 60_000), ch('Chapter 2', 60_000, 90_000)]
+    expect(chaptersWithAudio(book).map((c) => c.title)).toEqual(['Chapter 1', 'Chapter 2'])
+  })
+
+  it('leaves every other book as it is, also one whose last chapter has no length', () => {
+    const book = [ch('A', 0, 60_000), ch('B', 60_000, 60_400), ch('C', 60_400, 90_000), ch('End', 90_000, 90_000)]
+    expect(chaptersWithAudio(book)).toEqual(book)
+    expect(chaptersWithAudio([])).toEqual([])
   })
 })
