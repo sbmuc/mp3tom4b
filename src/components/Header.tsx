@@ -7,8 +7,9 @@ const navLinkClass =
 export default function Header() {
   return (
     <header className="border-b border-zinc-200 bg-white dark:border-zinc-800 dark:bg-zinc-950">
-      {/* On one line down to 352px (most phones are 360 or wider); narrower, or with
-          larger text, the menu goes to a line of its own. It used to stick out. */}
+      {/* The menu fits next to the name from about 352px (most phones are 360 or
+          wider). Narrower, or with larger text or a wide system font, it goes to a
+          line of its own. It used to stick out. */}
       <div className="relative mx-auto flex max-w-5xl flex-wrap items-center justify-between px-4 py-2">
         <Link
           href="/"

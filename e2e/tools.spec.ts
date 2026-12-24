@@ -79,21 +79,18 @@ test.describe('on a narrow phone', () => {
 
   test('no page is wider than the screen', async ({ page }) => {
     // The header's menu didn't fit: the GitHub link stuck out, and every page
-    // could be pushed sideways.
-    const pageWidth = () => page.evaluate(() => document.documentElement.scrollWidth)
-    for (const path of PAGES) {
-      await page.goto(path)
-      expect(await pageWidth(), path).toBeLessThanOrEqual(320)
+    // could be pushed sideways, at 360 px too (as wide as many Android phones).
+    // Whether the menu fits next to the name depends on the system's font.
+    const github = page.locator('header').getByRole('link', { name: 'GitHub repository' })
+    for (const [width, paths] of [[320, PAGES], [360, ['/about']]] as const) {
+      await page.setViewportSize({ width, height: 640 })
+      for (const path of paths) {
+        await page.goto(path)
+        expect(await page.evaluate(() => document.documentElement.scrollWidth), `${path} at ${width} px`).toBeLessThanOrEqual(width)
+        const link = (await github.boundingBox())!
+        expect(link.x + link.width, `the menu on ${path} at ${width} px`).toBeLessThanOrEqual(width)
+      }
     }
-    // As wide as many Android phones are: the menu fits next to the name there.
-    await page.setViewportSize({ width: 360, height: 640 })
-    await page.goto('/about')
-    expect(await pageWidth()).toBeLessThanOrEqual(360)
-    const header = page.locator('header')
-    const name = await header.getByRole('link').first().boundingBox()
-    const github = await header.getByRole('link', { name: 'GitHub repository' }).boundingBox()
-    expect(github!.y).toBe(name!.y)
-    expect(github!.x + github!.width).toBeLessThanOrEqual(360)
   })
 })
 

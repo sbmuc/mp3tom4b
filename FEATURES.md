@@ -184,7 +184,7 @@ What mp3tom4b does today, in present tense. No history, no roadmap — see [CHAN
 
 ## UI / UX
 
-- Header "Tools" menu listing all seven tools with a one-line description, on every page (Escape or a click outside closes it; full width on phones). On a screen narrower than 352 px, or with larger text, the header's menu goes to a line of its own.
+- Header "Tools" menu listing all seven tools with a one-line description, on every page (Escape or a click outside closes it; full width on phones). Where the header's menu doesn't fit next to the name (a screen under about 350 px, larger text, a wide system font), it goes to a line of its own.
 - Drop zone with a privacy line directly underneath ("Your files never leave your browser: nothing is uploaded."), said again in the footer, which also has a contact address.
 - On phones the converter's file list puts each file's length under its title, so the title keeps room (about twice what it had).
 - First-time visitor hint on the empty drop zone — short explainer of what M4B is, with a link to the FAQ.
