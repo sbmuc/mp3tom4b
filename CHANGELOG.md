@@ -6,6 +6,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 
 ---
 
+## [1.28.1] — 2026-12-24
+
+### Fixed
+- **Chapters stay exactly where they are when you edit a book.** The chapter editor and Add chapters show start times in whole seconds, and saved them that way too: if you changed only a title, every chapter in the book moved back to the whole second before it, up to a second too early. Now a chapter keeps its exact start unless you type a new time. Times from a cue sheet and from a pasted chapter list stay exact as well, and "Copy the list" writes the fraction of a second along. A book with two chapters inside the same second can now be saved too; the editor used to refuse it.
+- **The time left is right from the start.** When you compressed a 27-hour book, the page first said 2 minutes, and it took 10. The quick steps before the encoding were counted as if the rest would go as fast. The compressor, M4B to MP3, Add chapters and the merger now go by the encoding alone, and by how long each chapter is. In M4B to MP3 the bar also moves inside a chapter, instead of standing still until the next one.
+- **The menu fits on small phones.** On screens up to 360 pixels wide the GitHub link stuck out on the right, and every page could be pushed sideways.
+
+---
+
 ## [1.28.0] — 2026-12-22
 
 ### Added

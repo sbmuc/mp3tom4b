@@ -64,7 +64,7 @@ export default function M4bSplitter() {
 
   // Keep the screen awake so a long split isn't paused by device sleep.
   useWakeLock(isRunning)
-  const eta = useEta(progress.percent / 100, isRunning)
+  const eta = useEta(progress)
 
   useEffect(() => {
     if (!isRunning) return

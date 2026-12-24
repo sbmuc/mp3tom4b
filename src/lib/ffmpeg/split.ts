@@ -4,11 +4,12 @@ import { createStoredZip } from '@/lib/archive/zip'
 import { safeFileName } from '@/lib/format/fileName'
 import type { Bitrate, ConversionProgress } from '@/types'
 import { ffmpegLoadingLabel } from './client'
+import { encodeWeights } from './encodePace'
 import { loadEngine } from './engine'
 import { humanizeFfmpegError } from './errors'
 import { mountBlobs, takeBytes, unmount } from './files'
 import type { Chapter } from './splitChapters'
-import { runFFmpeg } from './run'
+import { runFFmpeg, watchProgress } from './run'
 
 // The source is mounted, not copied in (see files.ts).
 const INPUT_DIR = '/mnt_split_in'
@@ -109,6 +110,13 @@ export async function splitM4B(opts: SplitOptions): Promise<SplitResult> {
     const archive = total > 1 ? createStoredZip() : null
     let single: { blob: Blob; name: string } | null = null
 
+    // Each chapter counts for its length, and the bar moves inside it too: a
+    // book has chapters of a minute and of an hour, and counting chapters made
+    // the time left a third of what it was.
+    const lengthsSec = encodeWeights(segments.map((ch) => (ch.endMs > ch.startMs ? (ch.endMs - ch.startMs) / 1000 : null)))
+    const totalSec = lengthsSec.reduce((a, b) => a + b, 0)
+    let doneSec = 0
+
     for (let i = 0; i < total; i++) {
       const ch = segments[i]
       const startSec = ch.startMs / 1000
@@ -116,24 +124,35 @@ export async function splitM4B(opts: SplitOptions): Promise<SplitResult> {
       const titleText = ch.title?.trim() || `Chapter ${i + 1}`
       const outName = `seg_${i}.mp3`
 
-      emit({
-        status: 'encoding',
-        percent: 5 + Math.round((i / total) * 88),
-        label: total > 1 ? `Encoding chapter ${i + 1} of ${total}…` : 'Encoding audio…',
-      })
+      const report = (share: number) => {
+        const fraction = (doneSec + share * lengthsSec[i]) / totalSec
+        emit({
+          status: 'encoding',
+          percent: 5 + Math.round(fraction * 88),
+          label: total > 1 ? `Encoding chapter ${i + 1} of ${total}…` : 'Encoding audio…',
+          fraction,
+        })
+      }
+      report(0)
 
       temp.push(outName)
-      await runFFmpeg(
-        ffmpeg,
-        buildSplitChapterArgs({
-          input: inName,
-          output: outName,
-          startSec,
-          durationSec,
-          bitrate,
-          meta: { title: titleText, track: `${i + 1}/${total}`, album, artist },
-        }),
-      )
+      const stopWatching = watchProgress(ffmpeg, report, durationSec)
+      try {
+        await runFFmpeg(
+          ffmpeg,
+          buildSplitChapterArgs({
+            input: inName,
+            output: outName,
+            startSec,
+            durationSec,
+            bitrate,
+            meta: { title: titleText, track: `${i + 1}/${total}`, album, artist },
+          }),
+        )
+      } finally {
+        stopWatching()
+      }
+      doneSec += lengthsSec[i]
 
       const bytes = await takeBytes(ffmpeg, outName)
       if (archive) {

@@ -1,9 +1,13 @@
 import { describe, expect, it } from 'vitest'
 import {
   applyTitles,
+  chapterRow,
+  checkRows,
   formatChapterList,
   formatListTime,
   parseChapterList,
+  parseTimecode,
+  rowStartMs,
   timedRows,
 } from '@/lib/audio/chapterList'
 
@@ -171,8 +175,96 @@ describe('applyTitles', () => {
   })
 })
 
+describe('parseTimecode', () => {
+  it('reads H:MM:SS, MM:SS and plain seconds, with decimals', () => {
+    expect(parseTimecode('1:02:03')).toBe(3_723_000)
+    expect(parseTimecode(' 75:30 ')).toBe(4_530_000)
+    expect(parseTimecode('90')).toBe(90_000)
+    expect(parseTimecode('0:00:05.25')).toBe(5_250)
+  })
+
+  it('is null for anything else', () => {
+    for (const typed of ['', 'abc', '1:', ':30', '1:2:3:4', '-5', '1:-5', '1,5']) expect(parseTimecode(typed)).toBeNull()
+  })
+})
+
+describe('rows with an exact start', () => {
+  const row = chapterRow({ startMs: 61_999, title: 'The Road' }, 120_000)
+
+  it('shows whole seconds and starts at the exact time', () => {
+    expect(row).toEqual({ timeStr: '0:01:01', title: 'The Road', exactMs: 61_999 })
+    expect(rowStartMs(row)).toBe(61_999)
+    expect(rowStartMs({ ...row, title: 'Renamed' })).toBe(61_999)
+  })
+
+  it('starts where a new time says, and at the exact time again when the old one is typed back', () => {
+    expect(rowStartMs({ ...row, timeStr: '0:01:02' })).toBe(62_000)
+    expect(rowStartMs({ ...row, timeStr: '0:01:0' })).toBe(60_000)
+    expect(rowStartMs({ ...row, timeStr: '' })).toBeNull()
+    expect(rowStartMs({ ...row, timeStr: ' 0:01:01 ' })).toBe(61_999)
+    // Written in another way, it is a new time: this is how to get the whole second.
+    expect(rowStartMs({ ...row, timeStr: '0:01:01.0' })).toBe(61_000)
+  })
+
+  it('rounds to the millisecond, and never starts before the audio', () => {
+    expect(chapterRow({ startMs: 5_999.7, title: '' }, 0)).toMatchObject({ timeStr: '0:00:06', exactMs: 6_000 })
+    expect(chapterRow({ startMs: -23, title: '' }, 0)).toMatchObject({ timeStr: '0:00:00', exactMs: 0 })
+  })
+
+  it('gives a mark past the end the whole second before it, so the book can still be saved', () => {
+    const last = chapterRow({ startMs: 100_700, title: 'The End' }, 100_400)
+    expect(checkRows([chapterRow({ startMs: 0, title: '' }, 100_400), last], 100_400)).toEqual({
+      starts: [0, 100_000],
+      problems: [null, null],
+    })
+  })
+})
+
+describe('checkRows', () => {
+  const own = (startMs: number) => chapterRow({ startMs, title: '' }, 0)
+  const typed = (timeStr: string) => ({ timeStr, title: '' })
+
+  it("finds nothing wrong with a book's own marks, also two within one second", () => {
+    expect(checkRows([own(0), own(5_100), own(5_900), own(5_990)], 60_000)).toEqual({
+      starts: [0, 5_100, 5_900, 5_990],
+      problems: [null, null, null, null],
+    })
+  })
+
+  it('counts a first mark a fraction of a second in as the start, and only the first', () => {
+    expect(checkRows([own(23), own(700), own(9_000)], 60_000)).toEqual({ starts: [0, 700, 9_000], problems: [null, null, null] })
+    // The first one removed: the next one is shown as 0:00:00 too.
+    expect(checkRows([own(700), own(9_000)], 60_000).starts).toEqual([0, 9_000])
+    // One that starts later, or was typed, stays as it is: the page asks for 0:00:00.
+    expect(checkRows([own(1_200)], 60_000).starts).toEqual([1_200])
+    expect(checkRows([typed('0.5')], 60_000).starts).toEqual([500])
+  })
+
+  it('says what is wrong with a time', () => {
+    const { starts, problems } = checkRows([own(0), typed('soon'), typed('0:01:00'), typed('0:00:59.9'), typed('')], 60_000)
+    expect(problems).toEqual([null, 'not-a-time', 'past-end', null, 'not-a-time'])
+    expect(starts).toEqual([0, null, 60_000, 59_900, null])
+  })
+
+  it('calls a typed time taken when another row shows it, though that one starts a little later', () => {
+    expect(checkRows([own(0), own(5_100), typed('0:00:05')], 0).problems).toEqual([null, null, 'taken'])
+    expect(checkRows([own(0), typed('5'), own(5_100)], 0).problems).toEqual([null, null, 'taken'])
+    expect(checkRows([own(0), typed('0:00:05'), typed('0:00:05')], 0).problems).toEqual([null, null, 'taken'])
+    expect(checkRows([own(23), typed('0:00:00')], 0).problems).toEqual([null, 'taken'])
+    expect(checkRows([own(0), own(5_100), own(5_100)], 0).problems).toEqual([null, null, 'taken'])
+  })
+
+  it('takes a typed time with decimals as meant, next to one in the same second', () => {
+    expect(checkRows([own(0), own(5_100), typed('0:00:05.5'), typed('0:00:05.6')], 0).problems).toEqual([null, null, null, null])
+  })
+
+  it('has nothing to say about an empty list', () => {
+    expect(checkRows([], 60_000)).toEqual({ starts: [], problems: [] })
+  })
+})
+
 describe('timedRows', () => {
-  it('starts at zero, rounds down to the second and names blank chapters', () => {
+  it('starts at zero, keeps the exact starts and names blank chapters', () => {
     const { rows, leftOut } = timedRows(
       [
         { startMs: 1_500, title: 'Intro' },
@@ -181,8 +273,8 @@ describe('timedRows', () => {
       120_000,
     )
     expect(rows).toEqual([
-      { timeStr: '0:00:00', title: 'Intro' },
-      { timeStr: '0:01:01', title: 'Chapter 2' },
+      { timeStr: '0:00:00', title: 'Intro', exactMs: 0 },
+      { timeStr: '0:01:01', title: 'Chapter 2', exactMs: 61_999 },
     ])
     expect(leftOut).toBe(0)
   })
@@ -199,5 +291,12 @@ describe('timedRows', () => {
     )
     expect(rows.map((r) => r.title)).toEqual(['A', 'B'])
     expect(leftOut).toBe(2)
+  })
+
+  it('gives the same chapters when a copied list is pasted back', () => {
+    const marks = [0, 16_253, 33_747, 3_600_037].map((startMs, i) => ({ startMs, title: `Part ${i + 1}` }))
+    const { starts } = checkRows(timedRows(marks, 4_000_000).rows, 4_000_000)
+    const pasted = parseChapterList(formatChapterList(marks.map((m, i) => ({ title: m.title, startMs: starts[i] }))))
+    expect(pasted).toEqual({ kind: 'timed', skipped: 0, chapters: marks })
   })
 })

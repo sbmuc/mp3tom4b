@@ -198,7 +198,7 @@ export default function M4bMerger() {
   const isRunning = isWorking(progress.status)
 
   useWakeLock(isRunning)
-  const eta = useEta(progress.percent / 100, isRunning)
+  const eta = useEta(progress)
 
   const sensors = useSensors(
     useSensor(PointerSensor),

@@ -20,9 +20,8 @@ import { parseM4bProbe } from './probeM4b'
 import { buildMergeMuxArgs } from './mergeM4b'
 import { runEncode } from './mono'
 import { encodeConcurrency, encodeSegmentsInWorkers } from './segments'
-import { elapsedMsFromLog } from './silence'
 import { resizeCoverImage } from '@/lib/image/resize'
-import { FFmpegExitError, runFFmpeg } from './run'
+import { FFmpegExitError, runFFmpeg, watchProgress } from './run'
 
 const OUTPUT_PATH = 'chapterize_out.m4b'
 const META_PATH = 'chapterize_meta.ffmeta'
@@ -37,6 +36,13 @@ const PARTS_DIR = '/mnt_chapterize_parts'
 // file is never re-encoded in one pass) regardless of how few chapters the user
 // set — this is what stops long books from OOMing.
 const MAX_SEG_MS = 20 * 60 * 1000
+/**
+ * No cut within a second of the one before. Two chapter marks can be a few
+ * milliseconds apart, and a piece shorter than one MP3 frame (26 ms) has no
+ * audio in it, which ffmpeg refuses. The marker lands in the right place without
+ * a cut too (remapThroughSegments).
+ */
+const MIN_SEG_MS = 1000
 
 /** Inputs that are books already, whose own tags carry over (see chapterizeFile). */
 const MP4_FAMILY = new Set(['m4b', 'm4a', 'mp4'])
@@ -87,8 +93,9 @@ export function chapterLengthsMs(starts: Array<number | null>, durationMs: numbe
 }
 
 /**
- * Physical segment boundaries (ms) for the re-encode: the user's chapter starts,
- * plus extra splits so no segment is longer than `maxSegMs`. Always begins at 0.
+ * Physical segment boundaries (ms) for the re-encode: the user's chapter starts
+ * (not one within a second of the cut before it), plus extra splits so no
+ * segment is longer than `maxSegMs`. Always begins at 0.
  * Keeping segments small bounds memory even when the user set very few chapters.
  * Pure + unit-testable.
  */
@@ -97,10 +104,10 @@ export function buildSegmentBoundaries(
   durationMs: number,
   maxSegMs: number = MAX_SEG_MS,
 ): number[] {
-  const clean = Array.from(
-    new Set(userStartsMs.filter((t) => t >= 0 && (durationMs <= 0 || t < durationMs))),
-  ).sort((a, b) => a - b)
-  if (clean[0] !== 0) clean.unshift(0)
+  const clean = [0]
+  for (const t of [...userStartsMs].sort((a, b) => a - b)) {
+    if (t - clean[clean.length - 1] >= MIN_SEG_MS && (durationMs <= 0 || t < durationMs)) clean.push(t)
+  }
   if (durationMs <= 0 || maxSegMs <= 0) return clean
 
   const out: number[] = []
@@ -337,11 +344,13 @@ export async function chapterizeFile(opts: ChapterizeOptions): Promise<Blob> {
         ext: segExt,
         args: (input, output, mix) => buildSegmentEncodeArgs({ input, output, bitrate, mix }),
         mono,
-        onProgress: (fraction, done) =>
+        onProgress: ({ fraction, remainingMs }, done) =>
           emit({
             status: 'encoding',
             percent: Math.min(85, 10 + Math.round(fraction * 75)),
             label: `Encoding chapters… (${done} of ${segCount} done)`,
+            fraction,
+            remainingMs,
           }),
       })
       // The pieces of the original are done with: let the browser free them
@@ -380,18 +389,11 @@ export async function chapterizeFile(opts: ChapterizeOptions): Promise<Blob> {
 
     // ---- Serial fallback (short file / single segment): one re-encode exec ----
     step = 'encoding'
-    emit({ status: 'encoding', percent: 10, label: 'Encoding audiobook…' })
-    const pct = (ratio: number) => Math.min(99, 10 + Math.round(Math.max(0, Math.min(1, ratio)) * 89))
-    const onProg = ({ progress }: { progress: number }) => {
-      emit({ status: 'encoding', percent: pct(progress), label: 'Encoding audiobook…' })
-    }
-    const onLog = ({ message }: { message: string }) => {
-      const elapsed = elapsedMsFromLog(message)
-      if (elapsed != null) emit({ status: 'encoding', percent: pct(elapsed / durationMs), label: 'Encoding audiobook…' })
-    }
+    const report = (fraction: number) =>
+      emit({ status: 'encoding', percent: 10 + Math.round(fraction * 89), label: 'Encoding audiobook…', fraction })
+    report(0)
     tempPaths.push(OUTPUT_PATH)
-    ffmpeg.on('progress', onProg)
-    ffmpeg.on('log', onLog)
+    const stopWatching = watchProgress(ffmpeg, report, durationMs / 1000)
     try {
       await runEncode(
         ffmpeg,
@@ -399,8 +401,7 @@ export async function chapterizeFile(opts: ChapterizeOptions): Promise<Blob> {
         mono,
       )
     } finally {
-      ffmpeg.off('progress', onProg)
-      ffmpeg.off('log', onLog)
+      stopWatching()
     }
     await unmount(ffmpeg, INPUT_DIR)
 

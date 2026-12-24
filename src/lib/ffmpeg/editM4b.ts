@@ -179,11 +179,8 @@ export async function editM4B(opts: EditOptions): Promise<Blob> {
       if (!m) return
       const elapsedMs =
         ((Number(m[1]) * 3600 + Number(m[2]) * 60 + Number(m[3])) * 100 + Number(m[4].padEnd(2, '0'))) * 10
-      emit({
-        status: 'muxing',
-        percent: Math.min(99, 15 + Math.round(Math.max(0, Math.min(1, elapsedMs / durationMs)) * 84)),
-        label: 'Saving changes…',
-      })
+      const fraction = Math.max(0, Math.min(1, elapsedMs / durationMs))
+      emit({ status: 'muxing', percent: 15 + Math.round(fraction * 84), label: 'Saving changes…', fraction })
     }
     tempPaths.push(OUTPUT_PATH)
     step = 'copying'

@@ -7,6 +7,7 @@
 import { copyFileSync, readFileSync, unlinkSync } from 'node:fs'
 import { expect, test as base, type Page } from '@playwright/test'
 import { readAacConfig } from '../src/lib/audio/aacConfig'
+import { readMp4Chapters } from '../src/lib/audio/mp4Chapters'
 import { fixture } from './fixtures'
 
 const test = base.extend<{ consoleErrors: string[] }>({
@@ -25,6 +26,30 @@ const test = base.extend<{ consoleErrors: string[] }>({
     { auto: true },
   ],
 })
+
+/** The finished M4B itself, from its download button. */
+async function downloadedM4b(page: Page) {
+  const download = page.waitForEvent('download')
+  await page.getByRole('link', { name: /^Download/ }).click()
+  return readFileSync(await (await download).path())
+}
+/** What its audio is. */
+const downloadedAudio = async (page: Page) => readAacConfig(await downloadedM4b(page))
+/** Its chapters, and where each starts in ms. */
+const downloadedMarks = async (page: Page) =>
+  (await readMp4Chapters(new Blob([await downloadedM4b(page)]))).map((c) => ({ title: c.title, startMs: Math.round(c.startSec * 1000) }))
+
+/**
+ * After a new encode: each piece comes out up to some 25 ms longer, and the
+ * markers move along with the audio.
+ */
+function expectNear(marks: Array<{ startMs: number }>, startsMs: number[]) {
+  expect(marks).toHaveLength(startsMs.length)
+  marks.forEach((m, i) => {
+    expect(m.startMs - startsMs[i], `chapter ${i + 1}`).toBeGreaterThan(-10)
+    expect(m.startMs - startsMs[i], `chapter ${i + 1}`).toBeLessThan(10 + 30 * i)
+  })
+}
 
 const PAGES = [
   '/', '/about', '/faq', '/privacy', '/compress-m4b', '/edit-m4b-chapters', '/merge-m4b', '/m4b-to-mp3',
@@ -47,6 +72,29 @@ test('the Tools menu lists all seven tools', async ({ page }) => {
   await expect(links).toHaveCount(7)
   await page.keyboard.press('Escape')
   await expect(page.getByRole('button', { name: 'Tools' })).toHaveAttribute('aria-expanded', 'false')
+})
+
+test.describe('on a narrow phone', () => {
+  test.use({ viewport: { width: 320, height: 640 }, isMobile: true, hasTouch: true })
+
+  test('no page is wider than the screen', async ({ page }) => {
+    // The header's menu didn't fit: the GitHub link stuck out, and every page
+    // could be pushed sideways.
+    const pageWidth = () => page.evaluate(() => document.documentElement.scrollWidth)
+    for (const path of PAGES) {
+      await page.goto(path)
+      expect(await pageWidth(), path).toBeLessThanOrEqual(320)
+    }
+    // As wide as many Android phones are: the menu fits next to the name there.
+    await page.setViewportSize({ width: 360, height: 640 })
+    await page.goto('/about')
+    expect(await pageWidth()).toBeLessThanOrEqual(360)
+    const header = page.locator('header')
+    const name = await header.getByRole('link').first().boundingBox()
+    const github = await header.getByRole('link', { name: 'GitHub repository' }).boundingBox()
+    expect(github!.y).toBe(name!.y)
+    expect(github!.x + github!.width).toBeLessThanOrEqual(360)
+  })
 })
 
 test('converter: chapter MP3s and a dropped cover become one chaptered M4B', async ({ page }) => {
@@ -253,6 +301,38 @@ test('editor: a renamed chapter is saved', async ({ page }) => {
   await expect(page.getByText('Opening').last()).toBeVisible()
 })
 
+// The list shows whole seconds, and saving used to round every marker down to
+// them: up to a second too early, also when only a title was changed.
+test('editor: chapters keep their exact start, except the one that gets a new time', async ({ page }) => {
+  await page.goto('/edit-m4b-chapters')
+  await page.getByLabel('Choose an M4B to edit').setInputFiles(fixture('exact-marks.m4b'))
+  const times = page.getByLabel('Chapter start time')
+  const save = async () => {
+    await page.getByRole('button', { name: 'Save M4B' }).click()
+    await expect(page.getByText('Your edited audiobook is ready')).toBeVisible()
+    return (await downloadedMarks(page)).map((c) => `${c.startMs} ${c.title}`)
+  }
+  await expect(times).toHaveCount(6)
+  await expect(times.nth(1)).toHaveValue('0:00:05')
+  await page.getByLabel('Chapter title').nth(1).fill('Renamed')
+  expect(await save()).toEqual(['0 One', '5037 Renamed', '12900 Three', '20200 Four', '20700 Five', '31999 Six'])
+
+  await times.nth(2).fill('0:00:14')
+  expect(await save()).toEqual(['0 One', '5037 Renamed', '14000 Three', '20200 Four', '20700 Five', '31999 Six'])
+
+  // A time that another row shows is taken, though that chapter starts 37 ms later.
+  await times.nth(2).fill('0:00:05')
+  await expect(page.getByText('Another chapter already starts at this time')).toBeVisible()
+  await times.nth(2).fill('0:00:12') // as it was shown
+  expect(await save()).toEqual(['0 One', '5037 Renamed', '12900 Three', '20200 Four', '20700 Five', '31999 Six'])
+
+  await page.getByRole('button', { name: 'Paste a chapter list' }).click()
+  await page.getByRole('textbox', { name: 'Paste a chapter list' }).fill('0:00:00 Start\n0:00:07.250 Next\n0:00:30 Last')
+  await page.getByRole('button', { name: 'Replace the chapters' }).click()
+  await expect(times).toHaveCount(3)
+  expect(await save()).toEqual(['0 Start', '7250 Next', '30000 Last'])
+})
+
 test('editor and M4B to MP3: an empty M4B is refused when it is added, not when saving', async ({ page }) => {
   // A visitor pasted 36 chapters into an empty file the editor had taken, and
   // after half an hour saving failed with "ffmpeg couldn't read the input".
@@ -365,6 +445,8 @@ test('add chapters: a cue sheet dropped with the file gives the chapters and tit
   await page.getByText('Preview: listen and check the chapters').click()
   await expect(page.getByText('3 chapters')).toBeVisible()
   await expect(page.getByText('The Middle').last()).toBeVisible()
+  // In the pauses where the sheet has them, 16.25 and 33.75 s, not up to a second before.
+  expectNear(await downloadedMarks(page), [0, 16_253, 33_747])
 })
 
 // Seen in the field: an AAC file named .mp3 failed at once, five tries in a row.
@@ -515,13 +597,6 @@ test('converter: a new title goes onto the M4B without encoding again; a new ord
   await expect(page.getByText(/Your settings changed/)).toBeVisible()
   await expect(page.getByRole('button', { name: 'Convert to M4B' })).toBeVisible()
 })
-
-/** What the audio in the finished M4B is, from the downloaded file itself. */
-async function downloadedAudio(page: Page) {
-  const download = page.waitForEvent('download')
-  await page.getByRole('link', { name: 'Download M4B' }).click()
-  return readAacConfig(readFileSync(await (await download).path()))
-}
 
 test('converter: the chapters inside the files go into the M4B, unless one per file is picked', async ({ page }) => {
   // The converter made one chapter per file and dropped these without a word.
@@ -717,6 +792,16 @@ test('add chapters: an M4B starts from the chapters it already has', async ({ pa
   await expect(page.getByLabel('Chapter title')).toHaveCount(2)
   await expect(page.getByLabel('Chapter title').nth(1)).toHaveValue('Two')
   await expect(page.getByLabel('Chapter start time').nth(1)).toHaveValue('0:00:20')
+})
+
+test('add chapters: the chapters an M4B has keep their exact start', async ({ page }) => {
+  await page.goto('/add-chapters-to-mp3')
+  await page.getByLabel('Choose an audio file to add chapters to').setInputFiles(fixture('exact-marks.m4b'))
+  await expect(page.getByText('The 5 chapters this file already has.', { exact: false })).toBeVisible()
+  await expect(page.getByText(/1 chapter was left out: past the end of the file, or in the same second as the one before/)).toBeVisible()
+  await page.getByRole('button', { name: 'Create chaptered M4B' }).click()
+  await expect(page.getByText('Your chaptered audiobook is ready')).toBeVisible()
+  expectNear(await downloadedMarks(page), [0, 5037, 12_900, 20_200, 31_999])
 })
 
 test('converter: any year or full date is taken, and a wrong one blocks Convert', async ({ page }) => {

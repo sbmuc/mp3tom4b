@@ -58,7 +58,7 @@ const FAQS = [
   },
   {
     q: 'How do I enter chapter times?',
-    a: 'As H:MM:SS measured from the start of the book (for example 1:23:45), or plain seconds. The first chapter must start at 0:00:00, and times must increase and stay within the book length.',
+    a: 'As H:MM:SS measured from the start of the book (for example 1:23:45), or plain seconds. The first chapter must start at 0:00:00, and times must increase and stay within the book length. The list shows whole seconds, but a chapter whose time you leave alone keeps its exact start.',
   },
 ]
 

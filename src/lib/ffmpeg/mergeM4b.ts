@@ -2,6 +2,7 @@
 
 import type { Bitrate, ConversionMetadata, ConversionProgress } from '@/types'
 import { ffmpegLoadingLabel } from './client'
+import { encodeWeights } from './encodePace'
 import { loadEngine } from './engine'
 import { COVER_CODEC_ARGS, OWN_COVER_ARGS } from './cover'
 import { humanizeFfmpegError, noteFailureStep, type FailureStep } from './errors'
@@ -11,7 +12,7 @@ import type { ChapterMark } from './types'
 import type { Chapter } from './splitChapters'
 import type { AudioStreamInfo } from './probeM4b'
 import { resizeCoverImage } from '@/lib/image/resize'
-import { runFFmpeg } from './run'
+import { runFFmpeg, watchProgress } from './run'
 import { estimateOutputBytes, formatEstimatedSize, LIKELY_TOO_BIG_BYTES } from '@/lib/audio/bitrate'
 
 const OUTPUT_PATH = 'merge_out.m4b'
@@ -270,7 +271,11 @@ export async function mergeM4B(opts: MergeOptions): Promise<Blob> {
 
     // Per-file intermediates: mount each input, make its part, and hand the
     // part to the browser as a Blob, so neither stays in this page's memory.
-    const slice = 78 / Math.max(1, files.length)
+    // Each counts for its length. Only encoding gives a time left: copying is
+    // the short half of the work (5 s for two books of 550 MB, then 9 to join).
+    const lengths = encodeWeights(parts.map((p) => p.durationMs))
+    const totalLength = lengths.reduce((a, b) => a + b, 0)
+    let doneLength = 0
     for (let i = 0; i < files.length; i++) {
       const inputName = `in_${i}.${fileExtension(files[i].name)}`
       const inputPath = `${INPUT_DIR}/${inputName}`
@@ -288,26 +293,20 @@ export async function mergeM4B(opts: MergeOptions): Promise<Blob> {
       }
 
       const out = partName(i)
-      const base = 6 + slice * i
-      const onProg = ({ progress }: { progress: number }) => {
-        const frac = Math.max(0, Math.min(1, progress))
+      const report = (share: number) => {
+        const fraction = (doneLength + share * lengths[i]) / totalLength
         emit({
           status: reencode ? 'encoding' : 'concatenating',
-          percent: Math.min(84, Math.round(base + slice * frac)),
+          percent: 6 + Math.round(fraction * 78),
           label: reencode
             ? `Re-encoding part ${i + 1} of ${files.length}…`
             : `Preparing part ${i + 1} of ${files.length}…`,
+          fraction: reencode ? fraction : undefined,
         })
       }
-      emit({
-        status: reencode ? 'encoding' : 'concatenating',
-        percent: Math.round(base),
-        label: reencode
-          ? `Re-encoding part ${i + 1} of ${files.length}…`
-          : `Preparing part ${i + 1} of ${files.length}…`,
-      })
+      report(0)
       tempPaths.push(out)
-      ffmpeg.on('progress', onProg)
+      const stopWatching = watchProgress(ffmpeg, report)
       step = reencode ? 'encoding' : 'copying'
       try {
         await runFFmpeg(
@@ -317,10 +316,11 @@ export async function mergeM4B(opts: MergeOptions): Promise<Blob> {
             : buildPartCopyArgs({ input: inputPath, output: out }),
         )
       } finally {
-        ffmpeg.off('progress', onProg)
+        stopWatching()
       }
       step = 'reading_output'
       partBlobs.push(await takeBlob(ffmpeg, out))
+      doneLength += lengths[i]
     }
     step = 'joining'
     await unmount(ffmpeg, INPUT_DIR)

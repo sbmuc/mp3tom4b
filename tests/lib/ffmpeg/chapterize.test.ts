@@ -82,6 +82,12 @@ describe('buildSegmentBoundaries', () => {
     expect(b).toEqual([0, 1_200_000, 2_400_000, 3_600_000, 4_800_000])
   })
 
+  it('makes no cut within a second of the one before: an MP3 piece of a few milliseconds has no audio', () => {
+    // Exact marks can be this close; rounded to whole seconds they never were.
+    expect(buildSegmentBoundaries([0, 5_998, 6_003, 6_990, 7_000, 9_000], 20_000)).toEqual([0, 5_998, 7_000, 9_000])
+    expect(buildSegmentBoundaries([0, 400, 1_000], 20_000)).toEqual([0, 1_000])
+  })
+
   it('always begins at 0 and ignores marks past the end', () => {
     const b = buildSegmentBoundaries([600_000, 9_999_000], 1_000_000, 3_600_000)
     expect(b[0]).toBe(0)
