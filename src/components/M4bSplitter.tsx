@@ -2,7 +2,6 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react'
 import Link from 'next/link'
-import { useDropzone } from 'react-dropzone'
 import {
   AlertTriangle,
   Check,
@@ -12,23 +11,25 @@ import {
   Loader2,
   RotateCcw,
   Scissors,
-  Upload,
   X,
 } from 'lucide-react'
 import { trackEvent, trackFailure } from '@/lib/analytics'
 import { splitM4B, type SplitResult } from '@/lib/ffmpeg/split'
 import { ENGINE_DOWNLOAD_FAILED, readFailureMessage } from '@/lib/ffmpeg/errors'
-import { probeChapters, type Chapter } from '@/lib/ffmpeg/splitChapters'
+import { chaptersWithAudio, probeChapters, type Chapter } from '@/lib/ffmpeg/splitChapters'
 import { probeM4bInfo, UNREADABLE_M4B } from '@/lib/ffmpeg/probeM4b'
 import { resetFFmpegAfterFailure, terminateFFmpeg } from '@/lib/ffmpeg/client'
 import { useWakeLock } from '@/lib/hooks/useWakeLock'
 import { useEta } from '@/lib/hooks/useEta'
+import { useRunInputs } from '@/lib/hooks/useRunInputs'
 import { isWorking } from '@/lib/progress'
 import { extractMetadata } from '@/lib/audio/metadata'
 import { estimateOutputBytes, formatEstimatedSize } from '@/lib/audio/bitrate'
 import { formatBytes, formatDuration } from '@/lib/audio/format'
 import type { Bitrate, ConversionProgress } from '@/types'
 import ToolError from '@/components/ToolError'
+import ToolDropZone from '@/components/ToolDropZone'
+import ChangedNote from '@/components/ChangedNote'
 import DropPrompt from '@/components/DropPrompt'
 
 const ACCEPTED_EXTENSIONS = ['.m4b', '.m4a']
@@ -106,7 +107,7 @@ export default function M4bSplitter() {
     try {
       // probeM4bInfo throws for a file without audio it can read, as the compressor's does.
       const [chaps, meta] = await Promise.all([probeChapters(candidate), extractMetadata(candidate), probeM4bInfo(candidate)])
-      setChapters(chaps)
+      setChapters(chaptersWithAudio(chaps))
       setTags({ album: meta.title, artist: meta.author })
     } catch (err) {
       setInputError(readFailureMessage(err, UNREADABLE_M4B))
@@ -116,12 +117,14 @@ export default function M4bSplitter() {
     }
   }, [])
 
-  const { getRootProps, getInputProps, isDragActive } = useDropzone({ onDrop, multiple: false })
+  // The result has its own name (SplitResult).
+  const { startRun, changed } = useRunInputs('', [bitrate])
 
   const handleSplit = async () => {
     if (!file || !chapters || isRunning) return
     cancelledRef.current = false
     setResult(null)
+    startRun()
     const startedAt = Date.now()
     try {
       const res = await splitM4B({
@@ -174,25 +177,17 @@ export default function M4bSplitter() {
 
   return (
     <div className="mt-4">
-      <div
-        {...getRootProps()}
-        role="button"
-        aria-label="Drop an M4B or M4A audiobook here, or press Enter to browse"
-        className={`flex cursor-pointer flex-col items-center justify-center rounded-xl border-2 border-dashed px-6 py-12 text-center transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-accent-500 ${
-          isDragActive
-            ? 'border-accent-500 bg-accent-50 dark:border-accent-400 dark:bg-accent-950/40'
-            : 'border-zinc-300 hover:border-zinc-400 dark:border-zinc-700 dark:hover:border-zinc-600'
-        }`}
-      >
-        <input {...getInputProps()} aria-label="Choose an M4B to split into MP3s" accept=".m4b,.m4a,audio/mp4,audio/x-m4a" />
-        <Upload size={32} className="text-zinc-400 dark:text-zinc-500" aria-hidden="true" />
-        <p className="mt-3 text-base font-medium text-zinc-800 dark:text-zinc-100">
-          {isDragActive ? 'Drop your M4B here' : <DropPrompt mouse="Drop an M4B, or click to browse" touch="Tap to choose an M4B" />}
-        </p>
-        <p className="mt-1 font-mono text-xs text-zinc-500 dark:text-zinc-400">
-          M4B · M4A · one file · split into per-chapter MP3s
-        </p>
-      </div>
+      <ToolDropZone
+        onDrop={onDrop}
+        busy={isRunning}
+        reading={probing}
+        label="Drop an M4B or M4A audiobook here, or press Enter to browse"
+        inputLabel="Choose an M4B to split into MP3s"
+        accept=".m4b,.m4a,audio/mp4,audio/x-m4a"
+        prompt={<DropPrompt mouse="Drop an M4B, or click to browse" touch="Tap to choose an M4B" />}
+        dropPrompt="Drop your M4B here"
+        formats="M4B · M4A · one file · split into per-chapter MP3s"
+      />
 
       {inputError && (
         <div
@@ -237,8 +232,9 @@ export default function M4bSplitter() {
             <button
               type="button"
               onClick={handleReset}
+              disabled={isRunning}
               aria-label="Remove file"
-              className="shrink-0 rounded p-1 text-zinc-500 dark:text-zinc-400 hover:text-zinc-700 focus:outline-none focus-visible:ring-2 focus-visible:ring-accent-500 dark:hover:text-zinc-200"
+              className="shrink-0 rounded p-1 text-zinc-500 hover:text-zinc-700 focus:outline-none focus-visible:ring-2 focus-visible:ring-accent-500 disabled:cursor-not-allowed disabled:opacity-40 dark:text-zinc-400 dark:hover:text-zinc-200"
             >
               <X size={16} aria-hidden="true" />
             </button>
@@ -365,6 +361,10 @@ export default function M4bSplitter() {
 
       {progress.status === 'error' && (
         <ToolError title="Split failed." message={progress.label} onDismiss={() => setProgress(idleProgress)} />
+      )}
+
+      {changed && (isRunning || result) && (
+        <ChangedNote running={isRunning} again="Split again to include them." />
       )}
 
       {result && downloadUrl && (

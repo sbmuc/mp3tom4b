@@ -2,7 +2,6 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react'
 import Link from 'next/link'
-import { useDropzone } from 'react-dropzone'
 import {
   AlertTriangle,
   Check,
@@ -19,7 +18,6 @@ import {
   Split,
   Trash2,
   Undo2,
-  Upload,
   X,
 } from 'lucide-react'
 import { trackEvent, trackFailure } from '@/lib/analytics'
@@ -54,6 +52,7 @@ import { probeDurationMs, UNREADABLE_AUDIO } from '@/lib/ffmpeg/probe'
 import { getFFmpeg, resetFFmpegAfterFailure, terminateFFmpeg } from '@/lib/ffmpeg/client'
 import { useWakeLock } from '@/lib/hooks/useWakeLock'
 import { useEta } from '@/lib/hooks/useEta'
+import { useRunInputs } from '@/lib/hooks/useRunInputs'
 import { isWorking } from '@/lib/progress'
 import { extractMetadata } from '@/lib/audio/metadata'
 import { readPlaybackInfo } from '@/lib/audio/playback'
@@ -68,6 +67,8 @@ import SeriesDescriptionFields from '@/components/SeriesDescriptionFields'
 import OutputPreview from '@/components/OutputPreview'
 import WhereToListen from '@/components/WhereToListen'
 import ToolError from '@/components/ToolError'
+import ToolDropZone from '@/components/ToolDropZone'
+import ChangedNote from '@/components/ChangedNote'
 import DropPrompt from '@/components/DropPrompt'
 import MonoOption from '@/components/MonoOption'
 import EditResultButton from '@/components/EditResultButton'
@@ -401,7 +402,7 @@ export default function FileChapterizer() {
           text:
             `The ${ownRows.length} chapters this file already has. Change them below, or replace them with one of the options above.` +
             (leftOut > 0
-              ? ` ${leftOut} chapter${leftOut === 1 ? ' was' : 's were'} left out: past the end of the file, or in the same second as the one before.`
+              ? ` ${leftOut} chapter${leftOut === 1 ? ' was' : 's were'} left out: past the end of the file, or at the same moment as the one before.`
               : ''),
           found: true,
         })
@@ -423,7 +424,7 @@ export default function FileChapterizer() {
           text:
             `${n} chapter${n === 1 ? '' : 's'} from "${cueFile.name}".` +
             (leftOut > 0
-              ? ` ${leftOut} track${leftOut === 1 ? ' was' : 's were'} left out: past the end of the file, or in the same second as the one before.`
+              ? ` ${leftOut} track${leftOut === 1 ? ' was' : 's were'} left out: past the end of the file, or at the same moment as the one before.`
               : ''),
           found: true,
         })
@@ -463,8 +464,6 @@ export default function FileChapterizer() {
       setProbing(false)
     }
   }, [])
-
-  const { getRootProps, getInputProps, isDragActive } = useDropzone({ onDrop, multiple: true })
 
   // ---- chapter rows ----
   const updateRow = (id: string, patch: Partial<Row>) =>
@@ -622,6 +621,24 @@ export default function FileChapterizer() {
   else if (!yearOk) invalidReason = YEAR_PROBLEM
   const canConvert = invalidReason === null
 
+  const downloadName = (() => {
+    const author = safeFileName(metadata.author)
+    const title = safeFileName(metadata.title)
+    if (author && title) return `${author} - ${title}.m4b`
+    if (title) return `${title}.m4b`
+    if (file) return `${safeFileName(fileBaseName(file.name))}.m4b`
+    return 'audiobook.m4b'
+  })()
+
+  const { startRun, madeName, changed } = useRunInputs(downloadName, [
+    JSON.stringify(rows.map((r, i) => [startsMs[i], r.title])),
+    JSON.stringify(metadata),
+    coverMode,
+    replaceFile,
+    bitrate,
+    mono,
+  ])
+
   const handleConvert = async () => {
     if (!file || !canConvert || isBusy || startingRef.current) return
     startingRef.current = true
@@ -642,6 +659,7 @@ export default function FileChapterizer() {
   const convert = async (file: File) => {
     cancelledRef.current = false
     setResultBlob(null)
+    startRun()
     const startedAt = Date.now()
     try {
       const { starts } = checkRows(rows, durationMs)
@@ -690,15 +708,6 @@ export default function FileChapterizer() {
     setProgress(idleProgress)
   }
 
-  const downloadName = (() => {
-    const author = safeFileName(metadata.author)
-    const title = safeFileName(metadata.title)
-    if (author && title) return `${author} - ${title}.m4b`
-    if (title) return `${title}.m4b`
-    if (file) return `${safeFileName(fileBaseName(file.name))}.m4b`
-    return 'audiobook.m4b'
-  })()
-
   const inputBase =
     'w-full rounded-md border bg-white px-3 py-2 text-sm text-zinc-900 placeholder-zinc-400 focus:outline-none focus:ring-2 focus:ring-accent-500 dark:bg-zinc-900 dark:text-zinc-100 dark:placeholder-zinc-400 border-zinc-300 dark:border-zinc-700'
   const labelClass = 'mb-1 block text-sm font-medium text-zinc-700 dark:text-zinc-300'
@@ -721,25 +730,18 @@ export default function FileChapterizer() {
           setPlayingId(null)
         }}
       />
-      <div
-        {...getRootProps()}
-        role="button"
-        aria-label="Drop an audio file here, or press Enter to browse"
-        className={`flex cursor-pointer flex-col items-center justify-center rounded-xl border-2 border-dashed px-6 py-12 text-center transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-accent-500 ${
-          isDragActive
-            ? 'border-accent-500 bg-accent-50 dark:border-accent-400 dark:bg-accent-950/40'
-            : 'border-zinc-300 hover:border-zinc-400 dark:border-zinc-700 dark:hover:border-zinc-600'
-        }`}
-      >
-        <input {...getInputProps()} aria-label="Choose an audio file to add chapters to" accept={`${AUDIO_ACCEPT},.m4b,.cue`} />
-        <Upload size={32} className="text-zinc-400 dark:text-zinc-500" aria-hidden="true" />
-        <p className="mt-3 text-base font-medium text-zinc-800 dark:text-zinc-100">
-          {isDragActive ? 'Drop your audio file here' : <DropPrompt mouse="Drop a single audio file, or click to browse" touch="Tap to choose an audio file" />}
-        </p>
-        <p className="mt-1 font-mono text-xs text-zinc-500 dark:text-zinc-400">
-          {AUDIO_FORMATS_LABEL} · M4B · one long file → chaptered M4B · add its .cue for exact chapters
-        </p>
-      </div>
+      <ToolDropZone
+        onDrop={onDrop}
+        multiple
+        busy={isBusy}
+        reading={probing}
+        label="Drop an audio file here, or press Enter to browse"
+        inputLabel="Choose an audio file to add chapters to"
+        accept={`${AUDIO_ACCEPT},.m4b,.cue`}
+        prompt={<DropPrompt mouse="Drop a single audio file, or click to browse" touch="Tap to choose an audio file" />}
+        dropPrompt="Drop your audio file here"
+        formats={`${AUDIO_FORMATS_LABEL} · M4B · one long file → chaptered M4B · add its .cue for exact chapters`}
+      />
 
       {inputError && (
         <div
@@ -783,8 +785,9 @@ export default function FileChapterizer() {
             <button
               type="button"
               onClick={handleReset}
+              disabled={isBusy}
               aria-label="Remove file"
-              className="shrink-0 rounded p-1 text-zinc-500 dark:text-zinc-400 hover:text-zinc-700 focus:outline-none focus-visible:ring-2 focus-visible:ring-accent-500 dark:hover:text-zinc-200"
+              className="shrink-0 rounded p-1 text-zinc-500 hover:text-zinc-700 focus:outline-none focus-visible:ring-2 focus-visible:ring-accent-500 disabled:cursor-not-allowed disabled:opacity-40 dark:text-zinc-400 dark:hover:text-zinc-200"
             >
               <X size={16} aria-hidden="true" />
             </button>
@@ -1167,6 +1170,13 @@ export default function FileChapterizer() {
         <ToolError title="Adding chapters failed." message={progress.label} onDismiss={() => setProgress(idleProgress)} />
       )}
 
+      {changed && (isEncoding || resultBlob) && (
+        <ChangedNote
+          running={isEncoding}
+          again="Create it again to include them. Chapters, tags and the cover can also be changed in this one, with “Edit chapters & tags”."
+        />
+      )}
+
       {resultBlob && downloadUrl && (
         <div className="mt-4 rounded-lg border border-emerald-300 bg-emerald-50 p-4 dark:border-emerald-800 dark:bg-emerald-950/30">
           <div className="flex items-start gap-3" role="status">
@@ -1174,12 +1184,12 @@ export default function FileChapterizer() {
             <div className="flex-1">
               <p className="font-semibold text-emerald-900 dark:text-emerald-100">Your chaptered audiobook is ready</p>
               <p className="mt-0.5 font-mono text-xs text-emerald-700 dark:text-emerald-300">
-                {downloadName} · {formatBytes(resultBlob.size)}
+                {madeName} · {formatBytes(resultBlob.size)}
               </p>
             </div>
           </div>
           <div className="mt-4 flex flex-wrap gap-2">
-            <a href={downloadUrl} download={downloadName} onClick={() => setDownloaded(true)}
+            <a href={downloadUrl} download={madeName} onClick={() => setDownloaded(true)}
               className={`inline-flex items-center gap-2 rounded-md px-4 py-2 text-sm font-semibold focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 ${
                 downloaded
                   ? 'border border-emerald-300 bg-emerald-50 text-emerald-700 hover:bg-emerald-100 dark:border-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-300'
@@ -1188,14 +1198,13 @@ export default function FileChapterizer() {
               {downloaded ? <Check size={16} aria-hidden="true" /> : <Download size={16} aria-hidden="true" />}
               {downloaded ? 'Downloaded ✓' : 'Download M4B'}
             </a>
-            <button type="button" onClick={handleReset}
-              className="inline-flex items-center gap-2 rounded-md border border-zinc-300 bg-white px-3 py-2 text-sm font-medium text-zinc-700 hover:bg-zinc-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-accent-500 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-200 dark:hover:bg-zinc-800">
+            <button type="button" onClick={handleReset} disabled={isBusy} className={smallBtn}>
               <RotateCcw size={14} aria-hidden="true" /> Do another
             </button>
-            <EditResultButton blob={resultBlob} fileName={downloadName} />
+            <EditResultButton blob={resultBlob} fileName={madeName} />
           </div>
           <WhereToListen />
-          <OutputPreview file={resultBlob} fileName={downloadName} />
+          <OutputPreview file={resultBlob} fileName={madeName} />
         </div>
       )}
     </div>

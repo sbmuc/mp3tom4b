@@ -5,7 +5,7 @@
  * Node tests can't: bundling of the ffmpeg worker, headers, browser APIs.
  */
 import { copyFileSync, readFileSync, unlinkSync } from 'node:fs'
-import { expect, test as base, type Page } from '@playwright/test'
+import { expect, test as base, type Locator, type Page } from '@playwright/test'
 import { readAacConfig } from '../src/lib/audio/aacConfig'
 import { readMp4Chapters } from '../src/lib/audio/mp4Chapters'
 import { fixture } from './fixtures'
@@ -50,6 +50,44 @@ function expectNear(marks: Array<{ startMs: number }>, startsMs: number[]) {
     expect(m.startMs - startsMs[i], `chapter ${i + 1}`).toBeLessThan(10 + 30 * i)
   })
 }
+
+/**
+ * Holds the tools' ffmpeg for a while: nothing the page sends to a worker
+ * arrives until the test lets it go on, so a run stands still on any machine.
+ */
+async function ffmpegOnHold(page: Page) {
+  await page.addInitScript(() => {
+    const held = { on: false, messages: [] as Array<() => void> }
+    Object.assign(window, { heldFfmpeg: held })
+    const post = Worker.prototype.postMessage
+    Worker.prototype.postMessage = function (this: Worker, ...args: unknown[]) {
+      const send = () => void Reflect.apply(post, this, args)
+      if (held.on) held.messages.push(send)
+      else send()
+    } as typeof post
+  })
+  type Held = { heldFfmpeg: { on: boolean; messages: Array<() => void> } }
+  return {
+    hold: () => page.evaluate(() => void ((window as unknown as Held).heldFfmpeg.on = true)),
+    goOn: () =>
+      page.evaluate(() => {
+        const { heldFfmpeg } = window as unknown as Held
+        heldFfmpeg.on = false
+        heldFfmpeg.messages.splice(0).forEach((send) => send())
+      }),
+  }
+}
+
+/**
+ * Hold a file over a tool's drop zone and drop it there. Whether the page took
+ * care of each; a drop it leaves to the browser opens the file in its place.
+ */
+const dropOn = (input: Locator, fileName: string) =>
+  input.evaluate((el, name) => {
+    const dataTransfer = new DataTransfer()
+    dataTransfer.items.add(new File(['x'], name))
+    return ['dragover', 'drop'].map((type) => !el.parentElement!.dispatchEvent(new DragEvent(type, { bubbles: true, cancelable: true, dataTransfer })))
+  }, fileName)
 
 const PAGES = [
   '/', '/about', '/faq', '/privacy', '/compress-m4b', '/edit-m4b-chapters', '/merge-m4b', '/m4b-to-mp3',
@@ -794,11 +832,30 @@ test('add chapters: an M4B starts from the chapters it already has', async ({ pa
 test('add chapters: the chapters an M4B has keep their exact start', async ({ page }) => {
   await page.goto('/add-chapters-to-mp3')
   await page.getByLabel('Choose an audio file to add chapters to').setInputFiles(fixture('exact-marks.m4b'))
-  await expect(page.getByText('The 5 chapters this file already has.', { exact: false })).toBeVisible()
-  await expect(page.getByText(/1 chapter was left out: past the end of the file, or in the same second as the one before/)).toBeVisible()
+  // Two of them start in the same second; one of those used to be left out.
+  await expect(page.getByText('The 6 chapters this file already has.', { exact: false })).toBeVisible()
+  await expect(page.getByText(/left out/)).toHaveCount(0)
   await page.getByRole('button', { name: 'Create chaptered M4B' }).click()
   await expect(page.getByText('Your chaptered audiobook is ready')).toBeVisible()
-  expectNear(await downloadedMarks(page), [0, 5037, 12_900, 20_200, 31_999])
+  expectNear(await downloadedMarks(page), [0, 5037, 12_900, 20_200, 20_700, 31_999])
+})
+
+test('editor and M4B to MP3: a part heading that starts with its first chapter', async ({ page }) => {
+  // The editor refused to save such a book, and the heading's MP3 had the
+  // whole rest of the book in it.
+  await page.goto('/edit-m4b-chapters')
+  await page.getByLabel('Choose an M4B to edit').setInputFiles(fixture('parts.m4b'))
+  await expect(page.getByLabel('Chapter title')).toHaveCount(4)
+  await page.getByLabel('Chapter title').nth(3).fill('Renamed')
+  await page.getByRole('button', { name: 'Save M4B' }).click()
+  await expect(page.getByText('Your edited audiobook is ready')).toBeVisible()
+  expect((await downloadedMarks(page)).map((c) => `${c.startMs} ${c.title}`)).toEqual(['0 Part One', '0 Chapter 1', '20000 Part Two', '20000 Renamed'])
+
+  await page.goto('/m4b-to-mp3')
+  await page.getByLabel('Choose an M4B to split into MP3s').setInputFiles(fixture('parts.m4b'))
+  await expect(page.getByText(/2 chapters/).first()).toBeVisible()
+  await page.getByRole('button', { name: 'Split to MP3' }).click()
+  await expect(page.getByText('Your 2 MP3 files are ready')).toBeVisible()
 })
 
 test('converter: any year or full date is taken, and a wrong one blocks Convert', async ({ page }) => {
@@ -1057,3 +1114,90 @@ test('add chapters: an M4B keeps the tags the form has no field for', async ({ p
   expect(made.includes(Buffer.from('2024 E2E Publisher'))).toBe(true)
 })
 
+// Changed halfway, a run went on with what it had: dropping a second book gave
+// the first one's sound under the second one's name, and a title corrected
+// after saving renamed the file that still had the old one in it.
+test.describe('while a tool works, and after it', () => {
+  const title = { change: (page: Page) => page.getByLabel('Title', { exact: true }).fill('Other Title'), undo: (page: Page) => page.getByLabel('Title', { exact: true }).fill('E2E Book') }
+  const bitrate = { change: (page: Page) => page.getByRole('radio', { name: /^96 kbps/ }).check(), undo: (page: Page) => page.getByRole('radio', { name: /^64 kbps/ }).check() }
+  const TOOLS = [
+    { tool: 'add chapters', path: '/add-chapters-to-mp3', input: 'Choose an audio file to add chapters to', start: 'Create chaptered M4B', ready: 'Your chaptered audiobook is ready', name: 'E2E Author - E2E Book.m4b', ...title },
+    { tool: 'compressor', path: '/compress-m4b', input: 'Choose an M4B to compress', start: 'Compress M4B', ready: 'Your compressed audiobook is ready', name: 'E2E Author - E2E Book.m4b', ...bitrate },
+    { tool: 'editor', path: '/edit-m4b-chapters', input: 'Choose an M4B to edit', start: 'Save M4B', ready: 'Your edited audiobook is ready', name: 'E2E Author - E2E Book.m4b', ...title },
+    { tool: 'M4B to MP3', path: '/m4b-to-mp3', input: 'Choose an M4B to split into MP3s', start: 'Split to MP3', ready: 'Your 2 MP3 files are ready', name: 'E2E Book.zip', ...bitrate },
+    { tool: 'merger', path: '/merge-m4b', input: 'Choose M4B files to merge', start: 'Merge into one M4B', ready: 'Your merged audiobook is ready', name: 'E2E Author - E2E Book (merged).m4b', ...title },
+  ]
+  for (const { tool, path, input, start, ready, name, change, undo } of TOOLS) {
+    test(`${tool}: its file stays, and a change since the start is pointed out`, async ({ page }) => {
+      const ffmpeg = await ffmpegOnHold(page)
+      await page.goto(path)
+      const files = page.getByLabel(input)
+      await files.setInputFiles(tool === 'merger' ? [fixture('book.m4b'), fixture('book-2.m4b')] : fixture('book.m4b'))
+      await expect(page.getByRole('button', { name: start })).toBeEnabled()
+      await ffmpeg.hold()
+      await page.getByRole('button', { name: start }).click()
+      await expect(page.getByRole('button', { name: 'Cancel' })).toBeVisible()
+
+      await expect(files).toBeDisabled()
+      await expect(page.getByText('Busy. Files can be added again when this is done.')).toBeVisible()
+      await expect(page.getByRole('button', { name: /^Remove (file|book\.m4b)$/ })).toBeDisabled()
+      expect(await dropOn(files, 'other.m4b')).toEqual([true, true])
+      await expect(page.getByText('other.m4b')).toHaveCount(0)
+      await change(page)
+      await expect(page.getByText("Your changes since this started won't be in the file.", { exact: false })).toBeVisible()
+
+      await ffmpeg.goOn()
+      await expect(page.getByText(ready)).toBeVisible()
+      await expect(page.getByText("You've made changes that aren't in this file.", { exact: false })).toBeVisible()
+      await expect(page.getByRole('link', { name: /^Download/ })).toHaveAttribute('download', name)
+      await expect(files).toBeEnabled()
+      await undo(page)
+      await expect(page.getByText("You've made changes that aren't in this file.", { exact: false })).toHaveCount(0)
+      await expect(page.getByText(ready)).toBeVisible()
+    })
+  }
+
+  test('converter: the files stay as they are, and Update M4B puts in what was changed', async ({ page }) => {
+    const ffmpeg = await ffmpegOnHold(page)
+    await page.goto('/')
+    const files = page.getByLabel('Choose audio files and a cover image')
+    await files.setInputFiles([fixture('chapter-1.mp3'), fixture('chapter-2.mp3')])
+    await expect(page.getByText(/^2 files ·/)).toBeVisible()
+    await ffmpeg.hold()
+    await page.getByRole('button', { name: 'Convert to M4B' }).click()
+    await expect(page.getByRole('button', { name: 'Cancel' })).toBeVisible()
+
+    await expect(files).toBeDisabled()
+    expect(await dropOn(files, 'other.mp3')).toEqual([true, true])
+    await expect(page.getByRole('button', { name: 'Sort Z to A' })).toBeDisabled()
+    await expect(page.locator('[data-remove-file]').first()).toBeDisabled()
+    await page.locator('#md-title').fill('Other Title')
+    await page.getByLabel('Chapter title').first().fill('Opening')
+    await expect(page.getByText("Your changes since this started won't be in the file.", { exact: false })).toBeVisible()
+
+    await ffmpeg.goOn()
+    await expect(page.getByText('Your audiobook is ready')).toBeVisible()
+    await expect(page.getByText("You've made changes that aren't in this file.", { exact: false })).toBeVisible()
+    const download = page.getByRole('link', { name: /^Download/ })
+    await expect(download).toHaveAttribute('download', 'E2E Author - E2E Book.m4b')
+    expect((await downloadedMarks(page)).map((c) => c.title)).toEqual(['Chapter 1', 'Chapter 2'])
+
+    await page.getByRole('button', { name: 'Update M4B' }).click()
+    await expect(download).toHaveAttribute('download', 'E2E Author - Other Title.m4b')
+    await expect(page.getByText("You've made changes that aren't in this file.", { exact: false })).toHaveCount(0)
+    expect((await downloadedMarks(page)).map((c) => c.title)).toEqual(['Opening', 'Chapter 2'])
+  })
+})
+
+test('the Tools menu stays on the page with large text', async ({ page, browserName }) => {
+  // On a window just wider than a phone it hung off the left side.
+  test.skip(browserName !== 'chromium', 'the text size can only be set in Chromium')
+  await page.setViewportSize({ width: 720, height: 800 })
+  await page.goto('/about')
+  const cdp = await page.context().newCDPSession(page)
+  await cdp.send('Page.setFontSizes', { fontSizes: { standard: 32 } })
+  await page.getByRole('button', { name: 'Tools' }).click()
+  const panel = (await page.locator('header').getByRole('link', { name: /Merge/ }).boundingBox())!
+  expect(panel.x).toBeGreaterThanOrEqual(0)
+  expect(panel.x + panel.width).toBeLessThanOrEqual(720)
+})

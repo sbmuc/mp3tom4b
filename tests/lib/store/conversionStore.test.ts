@@ -116,6 +116,27 @@ describe('keeping the last M4B for a quick update', () => {
   })
 })
 
+describe('an M4B that lacks a change made while it was being made', () => {
+  const blob = () => new Blob([new Uint8Array([1])])
+  beforeEach(() => store().reset())
+
+  it('remembers the details it was made with until the next M4B', () => {
+    store().setMetadata({ title: 'Old title' })
+    const before = store().metadata
+    store().setMetadata({ title: 'New title' })
+    store().setOutputBlob(blob(), before)
+    expect(store().outputMadeWith?.title).toBe('Old title')
+    store().setOutputBlob(blob())
+    expect(store().outputMadeWith).toBeNull()
+  })
+
+  it('forgets them when the page starts over', () => {
+    store().setOutputBlob(blob(), store().metadata)
+    store().reset()
+    expect(store().outputMadeWith).toBeNull()
+  })
+})
+
 describe('several chapter titles at once', () => {
   const audio = (name: string) =>
     ({

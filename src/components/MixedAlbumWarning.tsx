@@ -3,6 +3,7 @@
 import { useEffect, useState } from 'react'
 import { AlertTriangle, X } from 'lucide-react'
 import { useConversionStore } from '@/lib/store/conversionStore'
+import { isWorking } from '@/lib/progress'
 import type { AudioFile } from '@/types'
 
 interface AlbumGroup {
@@ -44,6 +45,7 @@ function analyseAlbums(files: AudioFile[]): Disagreement | null {
 export default function MixedAlbumWarning() {
   const files = useConversionStore((s) => s.files)
   const removeFile = useConversionStore((s) => s.removeFile)
+  const busy = useConversionStore((s) => isWorking(s.progress.status))
 
   const result = analyseAlbums(files)
   const albumKey = result ? result.groups.map((g) => g.name).join('|') : ''
@@ -83,7 +85,8 @@ export default function MixedAlbumWarning() {
             <button
               type="button"
               onClick={handleRemoveOutliers}
-              className="rounded-md border border-amber-400 bg-white px-2 py-1 text-xs font-medium text-amber-900 hover:bg-amber-100 focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-500 dark:border-amber-700 dark:bg-amber-900/40 dark:text-amber-100 dark:hover:bg-amber-900/60"
+              disabled={busy}
+              className="rounded-md border border-amber-400 bg-white px-2 py-1 text-xs font-medium text-amber-900 hover:bg-amber-100 focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-500 disabled:cursor-not-allowed disabled:opacity-40 dark:border-amber-700 dark:bg-amber-900/40 dark:text-amber-100 dark:hover:bg-amber-900/60"
             >
               Remove {result.outlierIds.length} outlier
               {result.outlierIds.length === 1 ? '' : 's'} (keep &ldquo;{result.majorityAlbum}&rdquo;)

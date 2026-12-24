@@ -63,7 +63,7 @@ type MetadataField = keyof ConversionMetadata
 type TouchedMap = Partial<Record<MetadataField, true>>
 type VerifiedMap = Partial<Record<MetadataField, MetadataSource>>
 
-interface ConversionStore {
+export interface ConversionStore {
   // Files
   files: AudioFile[]
   addFiles: (files: AudioFile[]) => void
@@ -130,7 +130,17 @@ interface ConversionStore {
   progress: ConversionProgress
   setProgress: (progress: ConversionProgress) => void
   outputBlob: Blob | null
-  setOutputBlob: (blob: Blob | null) => void
+  /**
+   * `madeWith`: the details the M4B was made with, when anything in it was
+   * changed on the page while it was being made (see outputMadeWith).
+   */
+  setOutputBlob: (blob: Blob | null, madeWith?: ConversionMetadata | null) => void
+  /**
+   * Set when the M4B lacks a change made during the run: it keeps the name it
+   * was made with, and the card says so. A change made later takes the M4B off
+   * the page.
+   */
+  outputMadeWith: ConversionMetadata | null
   lastBuild: LastBuild | null
   setLastBuild: (build: LastBuild | null) => void
   /** Chapters that came out much shorter than their files (see convert.ts). */
@@ -321,7 +331,8 @@ export const useConversionStore = create<ConversionStore>((set) => ({
   progress: defaultProgress,
   setProgress: (progress) => set({ progress }),
   outputBlob: null,
-  setOutputBlob: (blob) => set({ outputBlob: blob }),
+  setOutputBlob: (blob, madeWith = null) => set({ outputBlob: blob, outputMadeWith: madeWith }),
+  outputMadeWith: null,
   lastBuild: null,
   setLastBuild: (build) => set({ lastBuild: build }),
   shortChapters: [],
@@ -363,6 +374,7 @@ export const useConversionStore = create<ConversionStore>((set) => ({
       submitAttempted: false,
       progress: defaultProgress,
       outputBlob: null,
+      outputMadeWith: null,
       lastBuild: null,
       shortChapters: [],
       keptKbps: null,
