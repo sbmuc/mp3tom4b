@@ -164,7 +164,7 @@ export default function ChapterTools<S>({ idPrefix, chapters, onTitles, onTimedL
       setPanel(null)
       const used = list.length - leftOut
       let text = `The chapters are now the ${plural(used, 'chapter')} from the list.`
-      if (leftOut > 0) text += ` ${plural(leftOut, 'chapter')} ${leftOut === 1 ? 'was' : 'were'} left out: past the end, or in the same second as the one before.`
+      if (leftOut > 0) text += ` ${plural(leftOut, 'chapter')} ${leftOut === 1 ? 'was' : 'were'} left out: past the end, or at the same moment as the one before.`
       return text
     })
 

@@ -169,6 +169,14 @@ export async function makeFixtures(): Promise<void> {
   await ff.writeFile('meta.txt', `;FFMETADATA1\ntitle=Exact Book\nartist=E2E Author\n${marks.join('')}`)
   await make(['-i', 'book.m4b', '-i', 'meta.txt', '-map', '0:a', '-c', 'copy', '-map_metadata', '1', '-map_chapters', '1', '-f', 'mp4'], 'exact-marks.m4b')
 
+  // The same audio in two parts, each with a heading that starts at the same
+  // moment as its first chapter, as the chapter lists of some books have it.
+  const headings = ['Part One', 'Chapter 1', 'Part Two', 'Chapter 2'].map(
+    (title, i) => `[CHAPTER]\nTIMEBASE=1/1000\nSTART=${[0, 0, 20_000, 20_000][i]}\nEND=${[0, 20_000, 20_000, 40_000][i]}\ntitle=${title}\n`,
+  )
+  await ff.writeFile('meta.txt', `;FFMETADATA1\ntitle=Parts Book\nartist=E2E Author\n${headings.join('')}`)
+  await make(['-i', 'book.m4b', '-i', 'meta.txt', '-map', '0:a', '-c', 'copy', '-map_metadata', '1', '-map_chapters', '1', '-f', 'mp4'], 'parts.m4b')
+
   // The same book as AAC in an MP4, named .mp3, as some downloads come: Add
   // chapters' split refused it ("ffmpeg exited with code 1").
   await ff.writeFile('pauses.mp3', readFileSync(fixture('pauses.mp3')))

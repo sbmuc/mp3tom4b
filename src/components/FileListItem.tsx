@@ -17,6 +17,8 @@ interface Props {
   own: BookChapter[] | null
   /** The number of its first chapter in the book. */
   firstNumber: number
+  /** Being converted: the file stays, and stays where it is. */
+  busy: boolean
 }
 
 /** A row whose file was read at drop time but not any more (`changedOnDisk`). */
@@ -43,7 +45,7 @@ function handleTitleKeys(e: KeyboardEvent<HTMLInputElement>) {
 const titleInput =
   'w-full rounded border border-transparent bg-transparent py-1 pl-2 pr-7 text-sm text-zinc-900 hover:border-zinc-300 focus:border-accent-500 focus:bg-white focus:outline-none focus:ring-2 focus:ring-accent-500/30 dark:text-zinc-100 dark:hover:border-zinc-700 dark:focus:border-accent-400 dark:focus:bg-zinc-950'
 
-export default function FileListItem({ file, index, own, firstNumber }: Props) {
+export default function FileListItem({ file, index, own, firstNumber, busy }: Props) {
   const updateChapterTitle = useConversionStore((s) => s.updateChapterTitle)
   const setChapterTitles = useConversionStore((s) => s.setChapterTitles)
   const removeFile = useConversionStore((s) => s.removeFile)
@@ -52,7 +54,7 @@ export default function FileListItem({ file, index, own, firstNumber }: Props) {
   const listId = useId()
 
   const { attributes, listeners, setNodeRef, transform, transition, isDragging } =
-    useSortable({ id: file.id })
+    useSortable({ id: file.id, disabled: busy })
 
   const style = {
     transform: CSS.Transform.toString(transform),
@@ -86,8 +88,9 @@ export default function FileListItem({ file, index, own, firstNumber }: Props) {
           type="button"
           {...attributes}
           {...listeners}
+          disabled={busy}
           aria-label={`Reorder ${name}`}
-          className="flex h-11 w-11 shrink-0 cursor-grab touch-none items-center justify-center rounded text-zinc-500 hover:text-zinc-700 focus:outline-none focus-visible:ring-2 focus-visible:ring-accent-500 active:cursor-grabbing dark:text-zinc-500 dark:hover:text-zinc-200"
+          className="flex h-11 w-11 shrink-0 cursor-grab touch-none items-center justify-center rounded text-zinc-500 hover:text-zinc-700 focus:outline-none focus-visible:ring-2 focus-visible:ring-accent-500 active:cursor-grabbing disabled:cursor-not-allowed disabled:opacity-40 dark:text-zinc-500 dark:hover:text-zinc-200"
         >
           <GripVertical size={18} aria-hidden="true" />
         </button>
@@ -185,9 +188,10 @@ export default function FileListItem({ file, index, own, firstNumber }: Props) {
         <button
           type="button"
           onClick={() => removeFile(file.id)}
+          disabled={busy}
           data-remove-file
           aria-label={`Remove ${name}`}
-          className="flex h-11 w-11 shrink-0 items-center justify-center rounded text-zinc-500 hover:text-rose-600 focus:outline-none focus-visible:ring-2 focus-visible:ring-rose-500 dark:text-zinc-500 dark:hover:text-rose-400"
+          className="flex h-11 w-11 shrink-0 items-center justify-center rounded text-zinc-500 hover:text-rose-600 focus:outline-none focus-visible:ring-2 focus-visible:ring-rose-500 disabled:cursor-not-allowed disabled:opacity-40 dark:text-zinc-500 dark:hover:text-rose-400"
         >
           <Trash2 size={16} aria-hidden="true" />
         </button>

@@ -6,6 +6,19 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 
 ---
 
+## [1.28.2] — 2026-12-24
+
+### Fixed
+- **Add chapters no longer stops on some MP3s.** Since 1.28.1 it ended with "ffmpeg exited with code 1" when a chapter started right at the end of the file ("The End", in some lists), or when a chapter was a fraction of a second longer than 20, 40 or 60 minutes. "Split evenly" could run into the same error by making a last chapter of a few milliseconds. A mark at the very end could also stop the compressor ("FS error") and the merger, which said it had run out of memory. All of these work now.
+- **A chapter starts with its first sound.** Add chapters and the compressor cut a long book at the chapter starts, to encode several parts at the same time. In an MP3 the first sound after such a cut was missing or distorted: up to a twentieth of a second in most files, longer at low bitrates. That is enough to lose the first letter when someone speaks right at the start. Each part now takes the bit of sound before it along, so nothing is lost at a cut.
+- **What you download is what you made.** If you dropped a second book while a tool was still working on the first, you got the first book's audio under the second one's name. While a tool works, files can now not be added, removed or reordered. And when you corrected a title or a chapter during the work or after it, the finished file took the new name, but the correction wasn't in it. Now it keeps the name it was made with, and a note says how to get your changes in.
+- **A part's heading no longer gets the rest of the book.** Some books have a heading that starts at the same moment as its first chapter. M4B to MP3 made an MP3 of that heading with everything after it in it; now the heading gets no MP3 of its own. The chapter editor can save such a book now, too.
+- **The time left.** In Add chapters it was many times too high for FLAC files, and it jumped when a recording had to be mixed to mono a second time. In the converter it could be several times too high at the start of one long file.
+- **Pasted lists.** Times with more than three decimals, as ffmpeg writes them, no longer leave digits in the title, and two chapters in the same second are both kept.
+- **The Tools menu stays on the page** when the browser's text size is set to large.
+
+---
+
 ## [1.28.1] — 2026-12-24
 
 ### Fixed

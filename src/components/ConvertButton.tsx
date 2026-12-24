@@ -11,8 +11,10 @@ import { convertToM4B } from '@/lib/ffmpeg/convert'
 import { editM4B } from '@/lib/ffmpeg/editM4b'
 import { failureReason } from '@/lib/ffmpeg/errors'
 import { isValidYear } from '@/lib/audio/year'
-import { buildKey, useConversionStore, type LastBuild } from '@/lib/store/conversionStore'
+import { buildKey, useConversionStore, type ConversionStore, type LastBuild } from '@/lib/store/conversionStore'
+import { inputsChanged, useRunInputs } from '@/lib/hooks/useRunInputs'
 import { isWorking } from '@/lib/progress'
+import ChangedNote from '@/components/ChangedNote'
 
 /** Bring the first row that can't be read into view, with focus on its remove button. */
 function focusUnreadableRow() {
@@ -20,6 +22,16 @@ function focusUnreadableRow() {
   const row = document.querySelector<HTMLElement>('[data-unreadable]')
   row?.scrollIntoView({ behavior: 'smooth', block: 'center' })
   row?.querySelector<HTMLElement>('[data-remove-file]')?.focus({ preventScroll: true })
+}
+
+/** What goes into the M4B: the audio first, then what "Update M4B" can put on it. */
+function inputsOf(s: Pick<ConversionStore, 'files' | 'chapterMode' | 'metadata' | 'coverFile' | 'bitrate' | 'mono'>) {
+  return [
+    buildKey(s.files, s.bitrate, s.mono),
+    JSON.stringify(bookChapters(s.files, s.chapterMode).map((c) => c.title)),
+    JSON.stringify(s.metadata),
+    s.coverFile,
+  ]
 }
 
 export default function ConvertButton() {
@@ -71,6 +83,8 @@ export default function ConvertButton() {
   // Same files, order, bitrate and channels as the last M4B: only chapters,
   // tags or the cover changed, and they go onto that M4B without encoding again.
   const canUpdate = lastBuild != null && lastBuild.key === buildKey(files, bitrate, mono)
+  const inputs = inputsOf({ files, chapterMode, metadata, coverFile, bitrate, mono })
+  const { startRun, startedWith, changed } = useRunInputs('', inputs)
   // The form shows the year's error; this keeps a wrong one out of the file.
   const yearOk = isValidYear(metadata.year)
   const invalid = !filesOk || !titleOk || !authorOk || !readableOk || !yearOk
@@ -83,6 +97,16 @@ export default function ConvertButton() {
   if (!titleOk) missing.push('enter a title')
   if (!authorOk) missing.push('enter an author')
   if (!yearOk) missing.push('fix the year (4 digits, or empty)')
+
+  /**
+   * Show the M4B a run made. The page can be changed during the run; then the
+   * M4B says so, and is only kept for "Update M4B" while its audio is the same.
+   */
+  const finish = (build: LastBuild) => {
+    const now = inputsOf(useConversionStore.getState())
+    setOutputBlob(build.blob, inputsChanged(inputs, now) ? metadata : null)
+    setLastBuild(build.key === now[0] ? build : null)
+  }
 
   /**
    * Put the current chapters, tags and cover on the last M4B: a remux with the
@@ -104,8 +128,7 @@ export default function ConvertButton() {
           setProgress(p.status === 'muxing' ? { ...p, label: 'Updating chapters, tags and cover (no re-encoding)…' } : p)
         },
       })
-      setOutputBlob(blob)
-      setLastBuild({ ...build, blob, cover: coverFile })
+      finish({ ...build, blob, cover: coverFile })
       trackEvent('conversion_updated', {
         fileCount: files.length,
         elapsedSec: Math.round((Date.now() - startedAt) / 1000),
@@ -161,6 +184,7 @@ export default function ConvertButton() {
 
     cancelledRef.current = false
     setOutputBlob(null)
+    startRun()
     if (canUpdate && lastBuild) {
       await updateLastBuild(lastBuild)
       return
@@ -196,10 +220,9 @@ export default function ConvertButton() {
         },
       })
       const blob = result.blob
-      setOutputBlob(blob)
       setShortChapters(result.shortChapters)
       setKeptKbps(result.copied ? keptKbps(files) : null)
-      setLastBuild({
+      finish({
         blob,
         key: buildKey(files, bitrate, mono),
         placed: result.placed,
@@ -238,46 +261,60 @@ export default function ConvertButton() {
   }
 
   return (
-    <div className="mt-6 flex flex-col items-start gap-2 sm:flex-row sm:items-center sm:justify-between">
-      <div className="flex items-center gap-3">
-        <button
-          type="button"
-          onClick={handleClick}
-          // Intentionally not `disabled`: keep the button clickable so a click
-          // on an "almost-ready" form reveals errors and focuses the missing
-          // field instead of silently doing nothing. Visually dimmed when not
-          // ready, but still announced as a button to assistive tech.
-          aria-disabled={invalid || isRunning || undefined}
-          aria-describedby={invalid && !isRunning ? 'convert-help' : undefined}
-          className={`inline-flex items-center gap-2 rounded-md px-5 py-2.5 text-sm font-semibold text-white shadow-sm transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-accent-500 ${
-            invalid || isRunning
-              ? 'bg-accent-600/50 hover:bg-accent-600/60 dark:bg-accent-700/50 cursor-not-allowed'
-              : 'bg-accent-600 hover:bg-accent-700'
-          }`}
-        >
-          {isRunning ? (
-            <Loader2 size={16} className="animate-spin" aria-hidden="true" />
-          ) : (
-            <Wand2 size={16} aria-hidden="true" />
-          )}
-          {isRunning ? (canUpdate ? 'Updating…' : 'Converting…') : canUpdate ? 'Update M4B' : 'Convert to M4B'}
-        </button>
-        {isRunning && (
+    <>
+      <div className="mt-6 flex flex-col items-start gap-2 sm:flex-row sm:items-center sm:justify-between">
+        <div className="flex items-center gap-3">
           <button
             type="button"
-            onClick={handleCancel}
-            className="inline-flex items-center gap-1.5 rounded-md border border-zinc-300 bg-white px-3 py-2.5 text-sm font-medium text-zinc-700 shadow-sm transition-colors hover:bg-zinc-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-zinc-400 dark:border-zinc-600 dark:bg-zinc-800 dark:text-zinc-300 dark:hover:bg-zinc-700"
+            onClick={handleClick}
+            // Intentionally not `disabled`: keep the button clickable so a click
+            // on an "almost-ready" form reveals errors and focuses the missing
+            // field instead of silently doing nothing. Visually dimmed when not
+            // ready, but still announced as a button to assistive tech.
+            aria-disabled={invalid || isRunning || undefined}
+            aria-describedby={invalid && !isRunning ? 'convert-help' : undefined}
+            className={`inline-flex items-center gap-2 rounded-md px-5 py-2.5 text-sm font-semibold text-white shadow-sm transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-accent-500 ${
+              invalid || isRunning
+                ? 'bg-accent-600/50 hover:bg-accent-600/60 dark:bg-accent-700/50 cursor-not-allowed'
+                : 'bg-accent-600 hover:bg-accent-700'
+            }`}
           >
-            <X size={14} aria-hidden="true" />
-            Cancel
+            {isRunning ? (
+              <Loader2 size={16} className="animate-spin" aria-hidden="true" />
+            ) : (
+              <Wand2 size={16} aria-hidden="true" />
+            )}
+            {isRunning ? (canUpdate ? 'Updating…' : 'Converting…') : canUpdate ? 'Update M4B' : 'Convert to M4B'}
           </button>
+          {isRunning && (
+            <button
+              type="button"
+              onClick={handleCancel}
+              className="inline-flex items-center gap-1.5 rounded-md border border-zinc-300 bg-white px-3 py-2.5 text-sm font-medium text-zinc-700 shadow-sm transition-colors hover:bg-zinc-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-zinc-400 dark:border-zinc-600 dark:bg-zinc-800 dark:text-zinc-300 dark:hover:bg-zinc-700"
+            >
+              <X size={14} aria-hidden="true" />
+              Cancel
+            </button>
+          )}
+        </div>
+        {invalid && !isRunning && missing.length > 0 && (
+          <p id="convert-help" className="text-xs text-zinc-500 dark:text-zinc-400">
+            To enable: {missing.join(', ')}.
+          </p>
         )}
       </div>
-      {invalid && !isRunning && missing.length > 0 && (
-        <p id="convert-help" className="text-xs text-zinc-500 dark:text-zinc-400">
-          To enable: {missing.join(', ')}.
-        </p>
+      {isRunning && changed && (
+        <ChangedNote
+          running
+          // Only the audio itself has to be encoded again.
+          meanwhile={
+            startedWith?.[0] === inputs[0]
+              ? "Once it's done, “Update M4B” puts them in, without encoding the audio again."
+              : undefined
+          }
+          again={null}
+        />
       )}
-    </div>
+    </>
   )
 }

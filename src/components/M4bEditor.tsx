@@ -2,7 +2,6 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react'
 import Link from 'next/link'
-import { useDropzone } from 'react-dropzone'
 import {
   AlertTriangle,
   Check,
@@ -15,7 +14,6 @@ import {
   RotateCcw,
   Save,
   Trash2,
-  Upload,
   X,
 } from 'lucide-react'
 import { trackEvent, trackFailure } from '@/lib/analytics'
@@ -26,6 +24,7 @@ import { probeM4bInfo, UNREADABLE_M4B } from '@/lib/ffmpeg/probeM4b'
 import { resetFFmpegAfterFailure, terminateFFmpeg } from '@/lib/ffmpeg/client'
 import { useWakeLock } from '@/lib/hooks/useWakeLock'
 import { useEta } from '@/lib/hooks/useEta'
+import { useRunInputs } from '@/lib/hooks/useRunInputs'
 import { isWorking } from '@/lib/progress'
 import { extractMetadata } from '@/lib/audio/metadata'
 import { isValidYear, YEAR_PROBLEM } from '@/lib/audio/year'
@@ -34,6 +33,8 @@ import { formatBytes } from '@/lib/audio/format'
 import OutputPreview from '@/components/OutputPreview'
 import { EMPTY_METADATA, type ConversionMetadata, type ConversionProgress, type Genre } from '@/types'
 import ToolError from '@/components/ToolError'
+import ToolDropZone from '@/components/ToolDropZone'
+import ChangedNote from '@/components/ChangedNote'
 import DropPrompt from '@/components/DropPrompt'
 import ChapterTools from '@/components/ChapterTools'
 import SeriesDescriptionFields from '@/components/SeriesDescriptionFields'
@@ -198,8 +199,6 @@ export default function M4bEditor() {
     }
   }, [])
 
-  const { getRootProps, getInputProps, isDragActive } = useDropzone({ onDrop, multiple: false })
-
   // ---- chapter rows ----
   const updateRow = (id: string, patch: Partial<Row>) =>
     setRows((rs) => rs.map((r) => (r.id === id ? { ...r, ...patch } : r)))
@@ -249,10 +248,27 @@ export default function M4bEditor() {
   else if (!yearOk) invalidReason = YEAR_PROBLEM
   const canSave = invalidReason === null
 
+  const downloadName = (() => {
+    const author = sanitizeFilename(metadata.author)
+    const title = sanitizeFilename(metadata.title)
+    if (author && title) return `${author} - ${title}.m4b`
+    if (title) return `${title}.m4b`
+    if (file) return `${sanitizeFilename(fileBaseName(file.name))} (edited).m4b`
+    return 'audiobook.m4b'
+  })()
+
+  const { startRun, madeName, changed } = useRunInputs(downloadName, [
+    JSON.stringify(rows.map((r, i) => [startsMs[i], r.title])),
+    JSON.stringify(metadata),
+    coverMode,
+    replaceFile,
+  ])
+
   const handleSave = async () => {
     if (!file || !canSave || isRunning) return
     cancelledRef.current = false
     setResultBlob(null)
+    startRun()
     const startedAt = Date.now()
     const { starts } = checkRows(rows, durationMs)
     const chapters = rows.map((r, i) => ({ startMs: starts[i] ?? 0, title: r.title }))
@@ -307,40 +323,23 @@ export default function M4bEditor() {
     // eslint-disable-next-line react-hooks/exhaustive-deps -- runs once, on arrival
   }, [])
 
-  const downloadName = (() => {
-    const author = sanitizeFilename(metadata.author)
-    const title = sanitizeFilename(metadata.title)
-    if (author && title) return `${author} - ${title}.m4b`
-    if (title) return `${title}.m4b`
-    if (file) return `${sanitizeFilename(fileBaseName(file.name))} (edited).m4b`
-    return 'audiobook.m4b'
-  })()
-
   const inputBase =
     'w-full rounded-md border bg-white px-3 py-2 text-sm text-zinc-900 placeholder-zinc-400 focus:outline-none focus:ring-2 focus:ring-accent-500 dark:bg-zinc-900 dark:text-zinc-100 dark:placeholder-zinc-400 border-zinc-300 dark:border-zinc-700'
   const labelClass = 'mb-1 block text-sm font-medium text-zinc-700 dark:text-zinc-300'
 
   return (
     <div className="mt-4">
-      <div
-        {...getRootProps()}
-        role="button"
-        aria-label="Drop an M4B or M4A audiobook here, or press Enter to browse"
-        className={`flex cursor-pointer flex-col items-center justify-center rounded-xl border-2 border-dashed px-6 py-12 text-center transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-accent-500 ${
-          isDragActive
-            ? 'border-accent-500 bg-accent-50 dark:border-accent-400 dark:bg-accent-950/40'
-            : 'border-zinc-300 hover:border-zinc-400 dark:border-zinc-700 dark:hover:border-zinc-600'
-        }`}
-      >
-        <input {...getInputProps()} aria-label="Choose an M4B to edit" accept=".m4b,.m4a,audio/mp4,audio/x-m4a" />
-        <Upload size={32} className="text-zinc-400 dark:text-zinc-500" aria-hidden="true" />
-        <p className="mt-3 text-base font-medium text-zinc-800 dark:text-zinc-100">
-          {isDragActive ? 'Drop your M4B here' : <DropPrompt mouse="Drop an M4B to edit, or click to browse" touch="Tap to choose an M4B to edit" />}
-        </p>
-        <p className="mt-1 font-mono text-xs text-zinc-500 dark:text-zinc-400">
-          M4B · M4A · one file · edits are saved without re-encoding
-        </p>
-      </div>
+      <ToolDropZone
+        onDrop={onDrop}
+        busy={isRunning}
+        reading={probing}
+        label="Drop an M4B or M4A audiobook here, or press Enter to browse"
+        inputLabel="Choose an M4B to edit"
+        accept=".m4b,.m4a,audio/mp4,audio/x-m4a"
+        prompt={<DropPrompt mouse="Drop an M4B to edit, or click to browse" touch="Tap to choose an M4B to edit" />}
+        dropPrompt="Drop your M4B here"
+        formats="M4B · M4A · one file · edits are saved without re-encoding"
+      />
 
       {inputError && (
         <div
@@ -384,8 +383,9 @@ export default function M4bEditor() {
             <button
               type="button"
               onClick={handleReset}
+              disabled={isRunning}
               aria-label="Remove file"
-              className="shrink-0 rounded p-1 text-zinc-500 dark:text-zinc-400 hover:text-zinc-700 focus:outline-none focus-visible:ring-2 focus-visible:ring-accent-500 dark:hover:text-zinc-200"
+              className="shrink-0 rounded p-1 text-zinc-500 hover:text-zinc-700 focus:outline-none focus-visible:ring-2 focus-visible:ring-accent-500 disabled:cursor-not-allowed disabled:opacity-40 dark:text-zinc-400 dark:hover:text-zinc-200"
             >
               <X size={16} aria-hidden="true" />
             </button>
@@ -612,6 +612,10 @@ export default function M4bEditor() {
         <ToolError title="Save failed." message={progress.label} onDismiss={() => setProgress(idleProgress)} />
       )}
 
+      {changed && (isRunning || resultBlob) && (
+        <ChangedNote running={isRunning} again="Save again to include them." />
+      )}
+
       {resultBlob && downloadUrl && (
         <div className="mt-4 rounded-lg border border-emerald-300 bg-emerald-50 p-4 dark:border-emerald-800 dark:bg-emerald-950/30">
           <div className="flex items-start gap-3" role="status">
@@ -619,12 +623,12 @@ export default function M4bEditor() {
             <div className="flex-1">
               <p className="font-semibold text-emerald-900 dark:text-emerald-100">Your edited audiobook is ready</p>
               <p className="mt-0.5 font-mono text-xs text-emerald-700 dark:text-emerald-300">
-                {downloadName} · {formatBytes(resultBlob.size)}
+                {madeName} · {formatBytes(resultBlob.size)}
               </p>
             </div>
           </div>
           <div className="mt-4 flex flex-wrap gap-2">
-            <a href={downloadUrl} download={downloadName} onClick={() => setDownloaded(true)}
+            <a href={downloadUrl} download={madeName} onClick={() => setDownloaded(true)}
               className={`inline-flex items-center gap-2 rounded-md px-4 py-2 text-sm font-semibold focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 ${
                 downloaded
                   ? 'border border-emerald-300 bg-emerald-50 text-emerald-700 hover:bg-emerald-100 dark:border-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-300'
@@ -638,7 +642,7 @@ export default function M4bEditor() {
               <RotateCcw size={14} aria-hidden="true" /> Edit another
             </button>
           </div>
-          <OutputPreview file={resultBlob} fileName={downloadName} />
+          <OutputPreview file={resultBlob} fileName={madeName} />
         </div>
       )}
     </div>

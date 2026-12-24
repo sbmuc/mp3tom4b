@@ -19,6 +19,7 @@ import { useConversionStore } from '@/lib/store/conversionStore'
 import { formatBytes } from '@/lib/audio/format'
 import { bookChapters, keptChapters, type BookChapter } from '@/lib/audio/ownChapters'
 import { SORT_INSTRUCTIONS, sortAnnouncements } from '@/lib/a11y/sortAnnouncements'
+import { isWorking } from '@/lib/progress'
 import type { AudioFile } from '@/types'
 import ChapterModeChoice from './ChapterModeChoice'
 import ChapterTools, { type ToolChapter } from './ChapterTools'
@@ -56,7 +57,8 @@ export default function FileList() {
   const setSortDirection = useConversionStore((s) => s.setSortDirection)
   const setChapterTitles = useConversionStore((s) => s.setChapterTitles)
   const chapterMode = useConversionStore((s) => s.chapterMode)
-  const busy = useConversionStore((s) => s.progress.status !== 'idle' && s.progress.status !== 'done' && s.progress.status !== 'error')
+  // What is encoded stays as it is during a run; titles, tags and the cover can go on after it.
+  const busy = useConversionStore((s) => isWorking(s.progress.status))
 
   const sensors = useSensors(
     useSensor(PointerSensor),
@@ -78,7 +80,7 @@ export default function FileList() {
   }
 
   const directionButtonClass = (active: boolean) =>
-    `inline-flex items-center justify-center rounded-md border p-1.5 text-zinc-600 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-accent-500 dark:text-zinc-300 ${
+    `inline-flex items-center justify-center rounded-md border p-1.5 text-zinc-600 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-accent-500 disabled:cursor-not-allowed disabled:opacity-40 dark:text-zinc-300 ${
       active
         ? 'border-accent-500 bg-accent-50 text-accent-700 dark:border-accent-400 dark:bg-accent-950/40 dark:text-accent-300'
         : 'border-zinc-300 bg-white hover:bg-zinc-50 dark:border-zinc-700 dark:bg-zinc-900 dark:hover:bg-zinc-800'
@@ -108,7 +110,8 @@ export default function FileList() {
               <button
                 type="button"
                 onClick={() => setSortDirection('asc')}
-                className="text-xs text-accent-700 underline hover:text-accent-800 focus:outline-none focus-visible:ring-2 focus-visible:ring-accent-500 dark:text-accent-400 dark:hover:text-accent-300"
+                disabled={busy}
+                className="text-xs text-accent-700 underline hover:text-accent-800 focus:outline-none focus-visible:ring-2 focus-visible:ring-accent-500 disabled:cursor-not-allowed disabled:opacity-40 dark:text-accent-400 dark:hover:text-accent-300"
               >
                 Reset to A→Z
               </button>
@@ -117,6 +120,7 @@ export default function FileList() {
               <button
                 type="button"
                 onClick={() => setSortDirection('asc')}
+                disabled={busy}
                 aria-label="Sort A to Z"
                 aria-pressed={sortDirection === 'asc'}
                 className={directionButtonClass(sortDirection === 'asc')}
@@ -126,6 +130,7 @@ export default function FileList() {
               <button
                 type="button"
                 onClick={() => setSortDirection('desc')}
+                disabled={busy}
                 aria-label="Sort Z to A"
                 aria-pressed={sortDirection === 'desc'}
                 className={directionButtonClass(sortDirection === 'desc')}
@@ -175,6 +180,7 @@ export default function FileList() {
                 index={index}
                 own={keptChapters(file, chapterMode) ? chapters.filter((c) => c.file === index) : null}
                 firstNumber={chapters.findIndex((c) => c.file === index) + 1}
+                busy={busy}
               />
             ))}
           </ul>

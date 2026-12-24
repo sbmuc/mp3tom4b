@@ -2,7 +2,6 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react'
 import Link from 'next/link'
-import { useDropzone } from 'react-dropzone'
 import {
   DndContext,
   KeyboardSensor,
@@ -32,7 +31,6 @@ import {
   Loader,
   RotateCcw,
   Trash2,
-  Upload,
   X,
 } from 'lucide-react'
 import { trackEvent, trackFailure } from '@/lib/analytics'
@@ -52,6 +50,7 @@ import { ENGINE_DOWNLOAD_FAILED, isEngineLoadError } from '@/lib/ffmpeg/errors'
 import { resetFFmpegAfterFailure, terminateFFmpeg } from '@/lib/ffmpeg/client'
 import { useWakeLock } from '@/lib/hooks/useWakeLock'
 import { useEta } from '@/lib/hooks/useEta'
+import { useRunInputs } from '@/lib/hooks/useRunInputs'
 import { isWorking } from '@/lib/progress'
 import { guessType, isZipFile, unzipFiles } from '@/lib/archive/zip'
 import { extractMetadata } from '@/lib/audio/metadata'
@@ -64,6 +63,8 @@ import SeriesDescriptionFields from '@/components/SeriesDescriptionFields'
 import OutputPreview from '@/components/OutputPreview'
 import WhereToListen from '@/components/WhereToListen'
 import ToolError from '@/components/ToolError'
+import ToolDropZone from '@/components/ToolDropZone'
+import ChangedNote from '@/components/ChangedNote'
 import DropPrompt from '@/components/DropPrompt'
 import EditResultButton from '@/components/EditResultButton'
 import TooLongWarning from '@/components/TooLongWarning'
@@ -159,8 +160,9 @@ function SortablePartRow({
       <button
         type="button"
         onClick={() => onRemove(row.id)}
+        disabled={disabled}
         aria-label={`Remove ${row.file.name}`}
-        className="flex h-11 w-11 shrink-0 items-center justify-center rounded text-zinc-500 hover:text-rose-600 focus:outline-none focus-visible:ring-2 focus-visible:ring-rose-500 dark:text-zinc-500 dark:hover:text-rose-400"
+        className="flex h-11 w-11 shrink-0 items-center justify-center rounded text-zinc-500 hover:text-rose-600 focus:outline-none focus-visible:ring-2 focus-visible:ring-rose-500 disabled:cursor-not-allowed disabled:opacity-40 dark:text-zinc-500 dark:hover:text-rose-400"
       >
         <Trash2 size={16} aria-hidden="true" />
       </button>
@@ -395,8 +397,6 @@ export default function M4bMerger() {
     [probeRow, rows],
   )
 
-  const { getRootProps, getInputProps, isDragActive } = useDropzone({ onDrop, multiple: true })
-
   const handleDragEnd = (event: DragEndEvent) => {
     const { active, over } = event
     if (!over || active.id === over.id) return
@@ -468,16 +468,37 @@ export default function M4bMerger() {
 
   let invalidReason: string | null = null
   if (rows.length < 2) invalidReason = 'Add at least two M4B files to merge.'
-  else if (anyProbing) invalidReason = 'Still reading files…'
+  else if (anyProbing || unpacking) invalidReason = 'Still reading files…'
   else if (anyError) invalidReason = 'Remove the files that could not be read.'
   else if (!metadata.title.trim()) invalidReason = 'Enter a title for the merged audiobook.'
   else if (!yearOk) invalidReason = YEAR_PROBLEM
   const canMerge = invalidReason === null
 
+  const downloadName = (() => {
+    const author = safeFileName(metadata.author)
+    const title = safeFileName(metadata.title)
+    // Tag the output "(merged)" so it can't collide with the source files, which
+    // usually sit in the same folder as the download.
+    if (author && title) return `${author} - ${title} (merged).m4b`
+    if (title) return `${title} (merged).m4b`
+    return 'audiobook (merged).m4b'
+  })()
+
+  const { startRun, madeName, changed } = useRunInputs(downloadName, [
+    rows.map((r) => r.id).join(' '),
+    JSON.stringify(metadata),
+    chapterMode,
+    coverMode,
+    replaceFile,
+    coverMode === 'keep' ? effectiveCoverSourceId : null,
+    reencode ? bitrate : null,
+  ])
+
   const handleMerge = async () => {
     if (!canMerge || isRunning) return
     cancelledRef.current = false
     setResultBlob(null)
+    startRun()
     const startedAt = Date.now()
     // Sent with the result either way, so a failure shows how big the merge was.
     const shape = {
@@ -528,41 +549,29 @@ export default function M4bMerger() {
     setProgress(idleProgress)
   }
 
-  const downloadName = (() => {
-    const author = safeFileName(metadata.author)
-    const title = safeFileName(metadata.title)
-    // Tag the output "(merged)" so it can't collide with the source files, which
-    // usually sit in the same folder as the download.
-    if (author && title) return `${author} - ${title} (merged).m4b`
-    if (title) return `${title} (merged).m4b`
-    return 'audiobook (merged).m4b'
-  })()
-
   const inputBase =
     'w-full rounded-md border bg-white px-3 py-2 text-sm text-zinc-900 placeholder-zinc-400 focus:outline-none focus:ring-2 focus:ring-accent-500 dark:bg-zinc-900 dark:text-zinc-100 dark:placeholder-zinc-400 border-zinc-300 dark:border-zinc-700'
   const labelClass = 'mb-1 block text-sm font-medium text-zinc-700 dark:text-zinc-300'
 
   return (
     <div className="mt-4">
-      <div
-        {...getRootProps()}
-        role="button"
-        aria-label="Drop M4B or M4A files here, or press Enter to browse"
-        className={`flex cursor-pointer flex-col items-center justify-center rounded-xl border-2 border-dashed px-6 py-12 text-center transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-accent-500 ${
-          isDragActive
-            ? 'border-accent-500 bg-accent-50 dark:border-accent-400 dark:bg-accent-950/40'
-            : 'border-zinc-300 hover:border-zinc-400 dark:border-zinc-700 dark:hover:border-zinc-600'
-        }`}
-      >
-        <input {...getInputProps()} aria-label="Choose M4B files to merge" accept=".m4b,.m4a,audio/mp4,audio/x-m4a,.zip,application/zip" />
-        <Upload size={32} className="text-zinc-400 dark:text-zinc-500" aria-hidden="true" />
-        <p className="mt-3 text-base font-medium text-zinc-800 dark:text-zinc-100">
-          {isDragActive ? 'Drop your M4B files here' : rows.length > 0 ? <DropPrompt mouse="Add more files, or click to browse" touch="Tap to add more files" /> : <DropPrompt mouse="Drop your M4B files to merge, or click to browse" touch="Tap to choose the M4B files to merge" />}
-        </p>
-        <p className="mt-1 font-mono text-xs text-zinc-500 dark:text-zinc-400">
-          M4B · M4A · ZIP · two or more files · combined in the order below
-        </p>
-      </div>
+      <ToolDropZone
+        onDrop={onDrop}
+        multiple
+        busy={isRunning}
+        label="Drop M4B or M4A files here, or press Enter to browse"
+        inputLabel="Choose M4B files to merge"
+        accept=".m4b,.m4a,audio/mp4,audio/x-m4a,.zip,application/zip"
+        prompt={
+          rows.length > 0 ? (
+            <DropPrompt mouse="Add more files, or click to browse" touch="Tap to add more files" />
+          ) : (
+            <DropPrompt mouse="Drop your M4B files to merge, or click to browse" touch="Tap to choose the M4B files to merge" />
+          )
+        }
+        dropPrompt="Drop your M4B files here"
+        formats="M4B · M4A · ZIP · two or more files · combined in the order below"
+      />
 
       {unpacking && (
         <p role="status" className="mt-2 rounded-md bg-zinc-100 px-3 py-1.5 text-sm text-zinc-600 dark:bg-zinc-800 dark:text-zinc-300">
@@ -888,6 +897,13 @@ export default function M4bMerger() {
         <ToolError title="Merge failed." message={progress.label} onDismiss={() => setProgress(idleProgress)} />
       )}
 
+      {changed && (isRunning || resultBlob) && (
+        <ChangedNote
+          running={isRunning}
+          again="Merge again to include them. Chapters, tags and the cover can also be changed in this one, with “Edit chapters & tags”."
+        />
+      )}
+
       {resultBlob && downloadUrl && (
         <div className="mt-4 rounded-lg border border-emerald-300 bg-emerald-50 p-4 dark:border-emerald-800 dark:bg-emerald-950/30">
           <div className="flex items-start gap-3" role="status">
@@ -895,12 +911,12 @@ export default function M4bMerger() {
             <div className="flex-1">
               <p className="font-semibold text-emerald-900 dark:text-emerald-100">Your merged audiobook is ready</p>
               <p className="mt-0.5 font-mono text-xs text-emerald-700 dark:text-emerald-300">
-                {downloadName} · {formatBytes(resultBlob.size)}
+                {madeName} · {formatBytes(resultBlob.size)}
               </p>
             </div>
           </div>
           <div className="mt-4 flex flex-wrap gap-2">
-            <a href={downloadUrl} download={downloadName} onClick={() => setDownloaded(true)}
+            <a href={downloadUrl} download={madeName} onClick={() => setDownloaded(true)}
               className={`inline-flex items-center gap-2 rounded-md px-4 py-2 text-sm font-semibold focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 ${
                 downloaded
                   ? 'border border-emerald-300 bg-emerald-50 text-emerald-700 hover:bg-emerald-100 dark:border-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-300'
@@ -913,10 +929,10 @@ export default function M4bMerger() {
               className="inline-flex items-center gap-2 rounded-md border border-zinc-300 bg-white px-3 py-2 text-sm font-medium text-zinc-700 hover:bg-zinc-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-accent-500 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-200 dark:hover:bg-zinc-800">
               <RotateCcw size={14} aria-hidden="true" /> Merge another
             </button>
-            <EditResultButton blob={resultBlob} fileName={downloadName} />
+            <EditResultButton blob={resultBlob} fileName={madeName} />
           </div>
           <WhereToListen />
-          <OutputPreview file={resultBlob} fileName={downloadName} />
+          <OutputPreview file={resultBlob} fileName={madeName} />
         </div>
       )}
     </div>

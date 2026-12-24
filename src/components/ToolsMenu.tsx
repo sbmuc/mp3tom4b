@@ -49,8 +49,10 @@ export default function ToolsMenu({ className }: { className: string }) {
   }, [open])
 
   return (
-    // Positioned only from sm up: on a phone the panel spans the header instead.
-    <div ref={wrapRef} className="sm:relative">
+    // Positioned only on a wide screen: on a phone the panel spans the header
+    // instead. In em, so it goes by the text size too: with large text the
+    // panel (in rem) got wider than the room beside the button, from `sm` up.
+    <div ref={wrapRef} className="[@media(min-width:40em)]:relative">
       <button
         ref={buttonRef}
         type="button"
@@ -65,7 +67,7 @@ export default function ToolsMenu({ className }: { className: string }) {
       <div
         id={panelId}
         hidden={!open}
-        className="absolute left-4 right-4 top-full z-50 mt-1 rounded-lg border border-zinc-200 bg-white p-1.5 shadow-lg sm:left-auto sm:right-0 sm:w-80 dark:border-zinc-800 dark:bg-zinc-900"
+        className="absolute left-4 right-4 top-full z-50 mt-1 rounded-lg border border-zinc-200 bg-white p-1.5 shadow-lg [@media(min-width:40em)]:left-auto [@media(min-width:40em)]:right-0 [@media(min-width:40em)]:w-80 dark:border-zinc-800 dark:bg-zinc-900"
       >
         <ul>
           {TOOLS.map((t) => {

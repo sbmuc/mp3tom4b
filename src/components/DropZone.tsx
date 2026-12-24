@@ -2,8 +2,7 @@
 
 import { useCallback, useRef, useState } from 'react'
 import Link from 'next/link'
-import { useDropzone } from 'react-dropzone'
-import { Bookmark, BookOpen, Image as ImageIcon, Lock, Upload, X } from 'lucide-react'
+import { Bookmark, BookOpen, Image as ImageIcon, Lock, X } from 'lucide-react'
 import { useConversionStore } from '@/lib/store/conversionStore'
 import { guessType, isZipFile, unzipFiles } from '@/lib/archive/zip'
 import { decodeCueBytes, parseCue } from '@/lib/audio/cue'
@@ -13,8 +12,10 @@ import { extractMetadata } from '@/lib/audio/metadata'
 import { IMAGE_ACCEPT, IMAGE_EXTENSIONS, isDecodableImage, pickCover } from '@/lib/image/validate'
 import { getFFmpeg } from '@/lib/ffmpeg/client'
 import { probeDurationViaAudioElement } from '@/lib/ffmpeg/probe'
+import { isWorking } from '@/lib/progress'
 import type { AudioFile, ExtractedMetadata } from '@/types'
 import DropPrompt from '@/components/DropPrompt'
+import ToolDropZone from '@/components/ToolDropZone'
 
 // Sidecar files common in audiobook folders. Still reported when skipped —
 // dropping a folder shouldn't silently swallow things the user can see in it.
@@ -125,6 +126,7 @@ export default function DropZone() {
   const setCoverFileDrop = useConversionStore((s) => s.setCoverFileDrop)
   const setCue = useConversionStore((s) => s.setCue)
   const isEmpty = useConversionStore((s) => s.files.length === 0)
+  const busy = useConversionStore((s) => isWorking(s.progress.status))
 
   const [notices, setNotices] = useState<DropNotice[]>([])
   const noticeTimersRef = useRef(new Map<string, ReturnType<typeof setTimeout>>())
@@ -438,40 +440,23 @@ export default function DropZone() {
     [addFiles, applyAutoMetadata, applySmartBitrate, setDuplicateNotice, flashFiles, setCoverFileDrop, setCue, addNotice, updateNotice, dismissNotice]
   )
 
-  const { getRootProps, getInputProps, isDragActive } = useDropzone({
-    onDrop,
-    multiple: true,
-  })
-
-  const borderClass = isDragActive
-    ? 'border-accent-500 bg-accent-50 dark:border-accent-400 dark:bg-accent-950/40'
-    : 'border-zinc-300 hover:border-zinc-400 dark:border-zinc-700 dark:hover:border-zinc-600'
-
   return (
     <div>
-      <div
-        {...getRootProps()}
-        id="dropzone"
-        role="button"
+      {/* `accept` only filters the click-to-browse dialog; drag-drop still
+          delivers everything so the skip/classify notices keep working. */}
+      <ToolDropZone
+        onDrop={onDrop}
         onDropCapture={captureDropInfo}
-        aria-label="Drop audio files and cover image here, or press Enter to browse"
-        className={`flex cursor-pointer flex-col items-center justify-center rounded-xl border-2 border-dashed px-6 py-12 text-center transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-accent-500 ${borderClass}`}
-      >
-        {/* accept filters only the click-to-browse dialog; drag-drop still
-            delivers everything so the skip/classify notices keep working. */}
-        <input
-          {...getInputProps()}
-          aria-label="Choose audio files and a cover image"
-          accept={`${AUDIO_ACCEPT},${IMAGE_ACCEPT},.cue,.zip,application/zip`}
-        />
-        <Upload size={32} className="text-zinc-400 dark:text-zinc-500" aria-hidden="true" />
-        <p className="mt-3 text-base font-medium text-zinc-800 dark:text-zinc-100">
-          {isDragActive ? 'Drop your files here' : <DropPrompt mouse="Drop audio files + cover image, or click to browse" touch="Tap to choose audio files and a cover image" />}
-        </p>
-        <p className="mt-1 font-mono text-xs text-zinc-500 dark:text-zinc-400">
-          {AUDIO_FORMATS_LABEL} · JPG · PNG · CUE · ZIP
-        </p>
-      </div>
+        multiple
+        busy={busy}
+        id="dropzone"
+        label="Drop audio files and cover image here, or press Enter to browse"
+        inputLabel="Choose audio files and a cover image"
+        accept={`${AUDIO_ACCEPT},${IMAGE_ACCEPT},.cue,.zip,application/zip`}
+        prompt={<DropPrompt mouse="Drop audio files + cover image, or click to browse" touch="Tap to choose audio files and a cover image" />}
+        dropPrompt="Drop your files here"
+        formats={`${AUDIO_FORMATS_LABEL} · JPG · PNG · CUE · ZIP`}
+      />
       {/* Outside the zone, so it isn't read out as part of the button. */}
       <p className="mt-2 flex items-center justify-center gap-1.5 text-center text-xs text-zinc-600 dark:text-zinc-400">
         <Lock size={12} className="shrink-0" aria-hidden="true" />
