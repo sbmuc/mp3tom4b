@@ -143,12 +143,15 @@ export function buildTimedConcatList(parts: Array<{ name: string; durationSec: n
   )
 }
 
+/** The pieces of a split file go into Matroska, which takes nearly any audio as it is. */
+export const ANY_AUDIO_SEGMENT_EXT = 'mka'
+
 /**
- * The extension for the stream-copied pieces of a file whose extension is
- * `ext` (ffmpeg picks the muxer by it). An M4B or M4A becomes .mp4: the
- * .m4a muxer (ipod) takes only AAC and ALAC, so an M4B with MP3 inside
- * failed to split with "ffmpeg exited with code 1". .weba has no muxer of
- * its own; it is WebM. Every other audio extension we accept has one. Pure.
+ * The extension for the pieces of a file whose extension is `ext` when the
+ * audio in it doesn't go into Matroska: ffmpeg picks the muxer by it. An M4B or
+ * M4A becomes .mp4: the .m4a muxer (ipod) takes only AAC and ALAC. .weba has
+ * no muxer of its own; it is WebM. Every other audio extension we accept has
+ * one. Pure.
  */
 export function copySegmentExtension(ext: string): string {
   const e = ext.toLowerCase().replace(/^\./, '')
@@ -158,18 +161,12 @@ export function copySegmentExtension(ext: string): string {
 }
 
 /**
- * The pieces' extension when the one from the file's name doesn't fit what is
- * inside: Matroska takes any audio codec as it is. Seen in the field: an AAC
- * file named .mp3 failed to split, because the .mp3 muxer takes only MP3.
- */
-export const ANY_AUDIO_SEGMENT_EXT = 'mka'
-
-/**
  * The pieces the segment muxer really made, from its CSV list ("name,start,end"
- * per line): where each starts and ends in the source, in ms. Fewer rows than
- * split times asked for when the file ends sooner than its tags said: a time
- * past the end gets no piece. Null when the list is empty or a row can't be
- * read. Pure.
+ * per line): where each starts and ends in the source, in ms. A copy split can
+ * only cut on a packet, so a piece starts up to one frame after the time asked
+ * for. Fewer rows than split times asked for when the file ends sooner than its
+ * tags said: a time past the end gets no piece. Null when the list is empty or
+ * a row can't be read. Pure.
  */
 export function parseSegmentList(csv: string): Array<{ startMs: number; endMs: number }> | null {
   const rows = csv.split('\n').map((l) => l.trim()).filter(Boolean)
@@ -181,20 +178,6 @@ export function parseSegmentList(csv: string): Array<{ startMs: number; endMs: n
   return list.every((r) => Number.isFinite(r.startMs) && Number.isFinite(r.endMs) && r.startMs >= 0 && r.endMs >= r.startMs)
     ? list
     : null
-}
-
-/**
- * Actual segment start times (ms) from the segment muxer's CSV list
- * (`-segment_list x.csv -segment_list_type csv`: "name,start,end" per line).
- * A stream-copy split can only cut on a packet, so each piece starts up to one
- * frame away from the time asked for — this is where it really starts. Null
- * when the list doesn't have exactly `count` readable rows.
- */
-export function parseSegmentStarts(csv: string, count: number): number[] | null {
-  const rows = csv.split('\n').map((l) => l.trim()).filter(Boolean)
-  if (rows.length !== count) return null
-  const starts = rows.map((row) => Number(row.split(',').at(-2)) * 1000)
-  return starts.every((s) => Number.isFinite(s) && s >= 0) ? starts : null
 }
 
 /**

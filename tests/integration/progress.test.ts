@@ -7,9 +7,22 @@
  * "2 minutes left" and took 10. The splitter counted chapters, long or short,
  * and stood still inside one.
  */
-import { beforeAll, describe, expect, it, vi } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-vi.mock('@/lib/ffmpeg/client', async () => (await import('./nodeFFmpeg')).clientMock)
+/** Where a worker's ffmpeg just said it is in its output (seconds), until the tool has reported it. */
+const ffmpegAt = vi.hoisted(() => ({ sec: null as number | null }))
+
+vi.mock('@/lib/ffmpeg/client', async () => {
+  const { clientMock } = await import('./nodeFFmpeg')
+  return {
+    ...clientMock,
+    createWorkerFFmpeg: async () => {
+      const worker = await clientMock.createWorkerFFmpeg()
+      worker.on('progress', ({ time }) => void (ffmpegAt.sec = Math.max(0, time / 1_000_000)))
+      return worker
+    },
+  }
+})
 vi.mock('@ffmpeg/util', () => ({
   fetchFile: async (f: Blob) => new Uint8Array(await f.arrayBuffer()),
 }))
@@ -25,9 +38,9 @@ import { scanForPauses } from '@/lib/ffmpeg/silence'
 import { splitM4B } from '@/lib/ffmpeg/split'
 import type { Chapter } from '@/lib/ffmpeg/splitChapters'
 import type { ConversionProgress } from '@/types'
-import { META, asAudioFile, chapteredFile, longToneFile, mp3, toneFile } from './helpers'
+import { META, asAudioFile, chapteredFile, channelsFile, headerlessVbrMp3, longToneFile, mp3, tone, toneFile } from './helpers'
 
-beforeAll(() => {
+beforeEach(() => {
   vi.stubGlobal('navigator', { hardwareConcurrency: 8 })
 })
 
@@ -70,6 +83,30 @@ function expectWhole(all: ConversionProgress[]) {
   expect(done).toEqual([...done].sort((a, b) => a - b))
 }
 
+/**
+ * With one worker, whose files or pieces are of these lengths (in the order it
+ * does them): the bar is where ffmpeg is. ffmpeg's own share goes by the length
+ * in the header, and some headers have another one, or none.
+ */
+async function expectInStep(lengthsSec: number[], run: (onProgress: (p: ConversionProgress) => void) => Promise<unknown>) {
+  vi.stubGlobal('navigator', { hardwareConcurrency: 2 })
+  const sum = (sec: number[]) => sec.reduce((a, b) => a + b, 0)
+  let compared = 0
+  await watch((onProgress) =>
+    run((p) => {
+      onProgress(p)
+      const sec = ffmpegAt.sec
+      ffmpegAt.sec = null
+      if (sec === null || p.fraction === undefined) return
+      const done = Number(/\((\d+) of \d+ done\)/.exec(p.label)![1])
+      const expected = (sum(lengthsSec.slice(0, done)) + Math.min(sec, lengthsSec[done])) / sum(lengthsSec)
+      expect(Math.abs(p.fraction - expected), `${p.label}: ${p.fraction}, ffmpeg is at ${sec} s`).toBeLessThan(0.02)
+      compared++
+    }),
+  )
+  expect(compared).toBeGreaterThan(lengthsSec.length)
+}
+
 describe('how far a tool says it is', () => {
   it('compressor: the encode of the chapters, with the time left', async () => {
     const file = await book()
@@ -94,7 +131,7 @@ describe('how far a tool says it is', () => {
     expectWhole(all)
     const last = all.filter((p) => p.label === 'Encoding chapter 3 of 3…')
     expect(last[0].fraction).toBeCloseTo(20 / 120, 2)
-    expect(last.filter((p) => p.fraction! > 0.1 && p.fraction! < 0.95).length).toBeGreaterThan(0)
+    expect(last.filter((p) => p.fraction! > 0.2 && p.fraction! < 0.95).length).toBeGreaterThan(0)
   })
 
   it('M4B to MP3: a book without chapters', async () => {
@@ -125,6 +162,48 @@ describe('how far a tool says it is', () => {
     const whole = await add([0], LENGTH_MS, file)
     expect(longSteps(whole)).toEqual(['Encoding audiobook…'])
     expectWhole(whole)
+  })
+
+  it('Add chapters: a piece counts by its own length, not by the one in its header (FLAC gives the whole file)', async () => {
+    const file = await chapteredFile(SPECS, 'flac')
+    await expectInStep(SPECS.map((s) => s.sec), (onProgress) =>
+      chapterizeFile({
+        file,
+        chapters: MARKS.map((startMs, i) => ({ startMs, title: `Part ${i + 1}` })),
+        metadata: META,
+        cover: { mode: 'remove' },
+        bitrate: 32,
+        durationMs: LENGTH_MS,
+        onProgress,
+      }),
+    )
+  })
+
+  it('Add chapters in mono, when the two sides cancel out and it has to be done again', async () => {
+    const file = await channelsFile([tone(440), `-${tone(440)}`], 'mp3', { sec: 60 })
+    const add = (marks: number[]) => (onProgress: (p: ConversionProgress) => void) =>
+      chapterizeFile({
+        file,
+        chapters: marks.map((startMs, i) => ({ startMs, title: `Part ${i + 1}` })),
+        metadata: META,
+        cover: { mode: 'remove' },
+        bitrate: 32,
+        mono: true,
+        durationMs: 60_000,
+        onProgress,
+      })
+    // In pieces, each is done again by itself: the bar waits, and doesn't go back.
+    expectWhole(await watch(add([0, 25_000])))
+
+    // In one go all of it is: the bar starts over, and the clock for the time left with it.
+    const all: ConversionProgress[] = []
+    await add([0])((p) => all.push(p))
+    const again = all.findIndex((p, i) => p.fraction === undefined && (all[i - 1]?.fraction ?? 0) > 0.99)
+    expect(all[again].percent).toBe(all.find((p) => p.fraction !== undefined)!.percent)
+    const second = all.slice(again + 1).flatMap((p) => p.fraction ?? [])
+    expect(second[0]).toBeLessThan(0.9)
+    expect(second.at(-1)).toBeGreaterThan(0.99)
+    expect(second).toEqual([...second].sort((a, b) => a - b))
   })
 
   it('Add chapters: the scan for pauses', async () => {
@@ -177,5 +256,13 @@ describe('how far a tool says it is', () => {
     expect(longSteps(all)).toEqual(['Encoding files… (# of # done)'])
     expectWhole(all)
     expect(tellsTimeLeft(all)).toBe(true)
+  })
+
+  it('converter: an MP3 without a length in its header counts by its real one', async () => {
+    const part = await headerlessVbrMp3()
+    const files = [await asAudioFile(new File([part, part, part], 'long.mp3'), 0), await asAudioFile(await toneFile(SPECS[1]), 1)]
+    const lengths = files.map((f) => f.duration!)
+    expect(lengths[0]).toBeCloseTo(90, 0)
+    await expectInStep(lengths, (onProgress) => convertToM4B({ files, metadata: META, coverFile: null, bitrate: 32, onProgress }))
   })
 })

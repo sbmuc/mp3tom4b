@@ -15,6 +15,9 @@ import { convertToM4B } from '@/lib/ffmpeg/convert'
 import { editM4B } from '@/lib/ffmpeg/editM4b'
 import { failureDetails } from '@/lib/ffmpeg/errors'
 import { mergeM4B } from '@/lib/ffmpeg/mergeM4b'
+import { splitM4B } from '@/lib/ffmpeg/split'
+import { probeChapters } from '@/lib/ffmpeg/splitChapters'
+import { readZipEntries } from '@/lib/archive/zip'
 import { META, analyze, asAudioFile, expectChaptersMatchAudio, mp3, toneFile, type ToneSpec } from './helpers'
 
 async function book(specs: ToneSpec[], title: string): Promise<File> {
@@ -46,6 +49,23 @@ describe('mergeM4B', () => {
     expect(out.chapters.map((c) => c.title)).toEqual(['A1', 'A2', 'B1', 'B2'])
     expect(out.tags.title).toBe('Merged')
     expectChaptersMatchAudio(out, [...partA, ...partB], { maxLeadMs: 130 })
+  })
+
+  // ffmpeg refuses a chapter that ends before it starts; the page called that "out of memory".
+  it('takes a last mark just past the end of its audio', async () => {
+    const files = [await book([mp3(440)], 'Part A'), await book([mp3(660)], 'Part B')]
+    const blob = await mergeM4B({
+      files,
+      parts: [
+        { title: 'Part A', durationMs: 3000, chapters: [] },
+        { title: 'Part B', durationMs: 3000, chapters: [{ title: 'B1', startMs: 0, endMs: 3000 }, { title: 'The End', startMs: 3004, endMs: 3004 }] },
+      ],
+      metadata: { ...META, title: 'Merged' }, chapterMode: 'keep', cover: { mode: 'remove' },
+      reencode: false, bitrate: 64, target: { sampleRate: 44100, channels: 2 }, totalDurationMs: 6000,
+    })
+    const out = await analyze(new Uint8Array(await blob.arrayBuffer()))
+    expect(out.decodeErrors).toEqual([])
+    expect(out.chapters.map((c) => c.title)).toEqual(['Part A', 'B1', 'The End'])
   })
 
   // The anonymous failure count gets the step a merge stopped at; the message stays as it was.
@@ -101,5 +121,31 @@ describe('editM4B', () => {
     expect(after.tags.title).toBe('After')
     expect(after.pcm.length).toBe(before.pcm.length)
     expectChaptersMatchAudio(after, specs)
+  })
+})
+
+describe('a heading that starts at the same moment as its first chapter', () => {
+  it('stays in the book when it is edited, and gets no file of its own when it is split', async () => {
+    const specs = [mp3(440, 44100, 2, 3), mp3(660, 44100, 2, 4)]
+    const file = await book(specs, 'Parts')
+    const [, second] = (await analyze(new Uint8Array(await file.arrayBuffer()))).chapters
+    const chapters = [
+      { startMs: 0, title: 'Part One' },
+      { startMs: 0, title: 'Chapter 1' },
+      { startMs: second.startMs, title: 'Part Two' },
+      { startMs: second.startMs, title: 'Chapter 2' },
+    ]
+    const edited = await editM4B({ file, chapters, metadata: META, cover: { mode: 'remove' }, durationMs: 7000 })
+    const inBook = await probeChapters(new File([edited], 'edited.m4b'))
+    expect(inBook.map(({ startMs, title }) => ({ startMs, title }))).toEqual(chapters)
+
+    // Its MP3 used to have the rest of the book in it.
+    const { blob, count } = await splitM4B({ file: new File([edited], 'edited.m4b'), bitrate: 64, chapters: inBook, meta: {} })
+    expect(count).toBe(2)
+    const zipped = await readZipEntries(blob)
+    expect(zipped.map((e) => e.name)).toEqual(['01 - Chapter 1.mp3', '02 - Chapter 2.mp3'])
+    // 64 kbps is 8 bytes per ms.
+    expect(zipped[0].size / 8).toBeGreaterThan(2900)
+    expect(zipped[0].size / 8).toBeLessThan(3300)
   })
 })

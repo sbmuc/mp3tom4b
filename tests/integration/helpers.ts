@@ -131,6 +131,16 @@ export function headerlessVbrMp3(): Promise<File> {
   )
 }
 
+/** A long MP3 that is quick to make: 10 seconds of silence at 8 kHz, over and over. */
+export async function longSilentMp3(minSec: number): Promise<File> {
+  const tenSec = await render(
+    ['-f', 'lavfi', '-t', '10', '-i', 'anullsrc=r=8000:cl=mono', '-c:a', 'libmp3lame', '-b:a', '8k', '-write_xing', '0', '-id3v2_version', '0'],
+    'mp3',
+    'ten.mp3',
+  )
+  return new File(Array.from({ length: Math.ceil(minSec / 10) }, () => tenSec), 'long.mp3')
+}
+
 /** A 1200×1200 JPEG cover of colour noise, written with the encoder fix in src/lib/ffmpeg/cover.ts. */
 export function detailedCoverFile(): Promise<File> {
   return render(
@@ -270,9 +280,9 @@ export function onsetMs(a: Analysis, prev: number, next: number, nearMs: number)
  * the audio: never after the chapter's first sound, never drifting as chapters
  * go by, and at most `maxLeadMs` before it. The converter leads by about one AAC
  * priming frame (~23 ms). Tools that split an existing stream and re-encode the
- * pieces lead by more at each cut — priming, plus the piece's first frame
- * decoding as a fade-in (AAC) or not at all (MP3 frames borrow bits from the
- * previous one) — a fixed cost per cut, so they pass a larger `maxLeadMs`.
+ * pieces lead by more at each cut: priming, and the frame the source's own
+ * encoder put before the sound. That is a fixed cost per cut, so they pass a
+ * larger `maxLeadMs`.
  */
 export function expectChaptersMatchAudio(a: Analysis, specs: ToneSpec[], opts: { maxLeadMs?: number } = {}) {
   const maxLeadMs = opts.maxLeadMs ?? 45

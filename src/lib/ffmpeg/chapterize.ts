@@ -4,57 +4,42 @@ import type { FFmpeg } from '@ffmpeg/ffmpeg'
 import type { Bitrate, ConversionMetadata, ConversionProgress } from '@/types'
 import { ffmpegLoadingLabel, getFFmpeg } from './client'
 import { loadEngine } from './engine'
-import {
-  ANY_AUDIO_SEGMENT_EXT,
-  allKnown,
-  buildTimedConcatList,
-  copySegmentExtension,
-  parseSegmentList,
-  remapThroughSegments,
-} from './concatPlan'
+import { allKnown, buildTimedConcatList, remapThroughSegments } from './concatPlan'
 import { OWN_COVER_ARGS } from './cover'
 import { humanizeFfmpegError, noteFailureStep, SOURCE_CHANGED_ADD_AGAIN, type FailureStep } from './errors'
 import { buildEditMetadata, readOtherTags, type EditChapter } from './editM4b'
-import { mountBlobs, ownedBytes, takeBlob, unmount } from './files'
+import { mountBlobs, takeBlob, unmount } from './files'
 import { parseM4bProbe } from './probeM4b'
 import { buildMergeMuxArgs } from './mergeM4b'
 import { runEncode } from './mono'
-import { encodeConcurrency, encodeSegmentsInWorkers } from './segments'
+import { buildSegmentBoundaries, encodeConcurrency, encodePiecesInWorkers, splitForEncoding } from './segments'
 import { resizeCoverImage } from '@/lib/image/resize'
-import { FFmpegExitError, runFFmpeg, watchProgress } from './run'
+import { runFFmpeg, watchProgress } from './run'
 
 const OUTPUT_PATH = 'chapterize_out.m4b'
 const META_PATH = 'chapterize_meta.ffmeta'
 const COVER_PATH = 'chapterize_cover.jpg'
 const LIST_PATH = 'chapterize_list.txt'
-const SEG_LIST_PATH = 'chapterize_segments.csv'
 // The source and the re-encoded pieces are mounted, not copied in (see files.ts).
 const INPUT_DIR = '/mnt_chapterize_in'
 const PARTS_DIR = '/mnt_chapterize_parts'
 
-// Cap on how long one physical segment can be. Bounds peak memory (the whole
-// file is never re-encoded in one pass) regardless of how few chapters the user
-// set — this is what stops long books from OOMing.
+// Cap on how long one piece can be. Bounds peak memory (the whole file is never
+// re-encoded in one pass) regardless of how few chapters the user set — this is
+// what stops long books from OOMing.
 const MAX_SEG_MS = 20 * 60 * 1000
-/**
- * No cut within a second of the one before. Two chapter marks can be a few
- * milliseconds apart, and a piece shorter than one MP3 frame (26 ms) has no
- * audio in it, which ffmpeg refuses. The marker lands in the right place without
- * a cut too (remapThroughSegments).
- */
-const MIN_SEG_MS = 1000
 
 /** Inputs that are books already, whose own tags carry over (see chapterizeFile). */
 const MP4_FAMILY = new Set(['m4b', 'm4a', 'mp4'])
 
-const segSrc = (i: number, ext: string) => `ch_seg_${String(i).padStart(3, '0')}.${ext}`
 const encName = (i: number) => `ch_enc_${String(i).padStart(3, '0')}.m4a`
 
 export type ChapterizeCoverMode = 'keep' | 'replace' | 'remove'
 
 /**
  * Split the timeline into equal chapters — either a fixed `count`, or one every
- * `intervalMs`. Always starts at 0; never emits a marker at/after the end.
+ * `intervalMs`. Always starts at 0; none starts in the last second (an hour and
+ * 10 ms in parts of 20 minutes is three chapters, not a fourth of 10 ms).
  * Pure + unit-testable.
  */
 export function proposeEqualChapters(
@@ -63,9 +48,9 @@ export function proposeEqualChapters(
 ): number[] {
   if (durationMs <= 0) return [0]
   if (opts.intervalMs && opts.intervalMs > 0) {
-    const starts: number[] = []
-    for (let t = 0; t < durationMs; t += opts.intervalMs) starts.push(Math.round(t))
-    return starts.length ? starts : [0]
+    const starts = [0]
+    for (let t = opts.intervalMs; durationMs - t >= 1000; t += opts.intervalMs) starts.push(Math.round(t))
+    return starts
   }
   const count = Math.max(1, Math.floor(opts.count ?? 1))
   const step = durationMs / count
@@ -90,45 +75,6 @@ export function chapterLengthsMs(starts: Array<number | null>, durationMs: numbe
     if (next != null) return next - s
     return durationMs > 0 ? durationMs - s : null
   })
-}
-
-/**
- * Physical segment boundaries (ms) for the re-encode: the user's chapter starts
- * (not one within a second of the cut before it), plus extra splits so no
- * segment is longer than `maxSegMs`. Always begins at 0.
- * Keeping segments small bounds memory even when the user set very few chapters.
- * Pure + unit-testable.
- */
-export function buildSegmentBoundaries(
-  userStartsMs: number[],
-  durationMs: number,
-  maxSegMs: number = MAX_SEG_MS,
-): number[] {
-  const clean = [0]
-  for (const t of [...userStartsMs].sort((a, b) => a - b)) {
-    if (t - clean[clean.length - 1] >= MIN_SEG_MS && (durationMs <= 0 || t < durationMs)) clean.push(t)
-  }
-  if (durationMs <= 0 || maxSegMs <= 0) return clean
-
-  const out: number[] = []
-  for (let i = 0; i < clean.length; i++) {
-    out.push(clean[i])
-    const next = i + 1 < clean.length ? clean[i + 1] : durationMs
-    let t = clean[i]
-    while (next - t > maxSegMs) {
-      t += maxSegMs
-      out.push(t)
-    }
-  }
-  return out
-}
-
-/** Segment split points (seconds, comma-joined) for `-segment_times`. Pure. */
-export function buildSegmentTimes(boundariesMs: number[]): string {
-  return boundariesMs
-    .slice(1)
-    .map((ms) => (ms / 1000).toFixed(3))
-    .join(',')
 }
 
 /**
@@ -165,12 +111,6 @@ export function buildChapterizeArgs(o: {
     o.output,
   )
   return args
-}
-
-/** ffmpeg args to re-encode one already-split segment to AAC. Pure. */
-export function buildSegmentEncodeArgs(o: { input: string; output: string; bitrate: Bitrate; mix?: string }): string[] {
-  const mix = o.mix ? ['-af', o.mix] : []
-  return ['-hide_banner', '-i', o.input, '-vn', ...mix, '-c:a', 'aac', '-b:a', `${o.bitrate}k`, o.output]
 }
 
 function fileExtension(name: string): string {
@@ -226,14 +166,6 @@ async function headerDurationMs(ffmpeg: FFmpeg, path: string): Promise<number | 
   return ms != null && ms > 0 ? ms : null
 }
 
-async function deleteQuietly(ffmpeg: FFmpeg, path: string): Promise<void> {
-  try {
-    await ffmpeg.deleteFile(path)
-  } catch {
-    // never written
-  }
-}
-
 /**
  * Turn a single audio file into a chaptered M4B: the file is split into
  * chapter-sized pieces, each re-encoded to AAC in parallel (so long books don't
@@ -285,98 +217,74 @@ export async function chapterizeFile(opts: ChapterizeOptions): Promise<Blob> {
     await ffmpeg.writeFile(META_PATH, new TextEncoder().encode(buildEditMetadata(metadata, chapters, durationMs, otherTags)))
     tempPaths.push(META_PATH)
 
-    let boundaries = buildSegmentBoundaries(chapters.map((c) => c.startMs), durationMs)
+    const boundaries = buildSegmentBoundaries(chapters.map((c) => c.startMs), durationMs, MAX_SEG_MS)
     const useParallel = boundaries.length >= 2 && encodeConcurrency(boundaries.length) >= 1
 
     if (useParallel) {
       // 1. Split the input into pieces by stream copy (fast, low memory).
       step = 'splitting'
       emit({ status: 'encoding', percent: 6, label: 'Splitting into chapters…' })
-      const splitArgs = (ext: string) => [
-        '-hide_banner', '-i', inputPath, '-map', '0:a', '-c:a', 'copy',
-        '-f', 'segment', '-segment_times', buildSegmentTimes(boundaries),
-        '-segment_list', SEG_LIST_PATH, '-segment_list_type', 'csv',
-        '-reset_timestamps', '1', `ch_seg_%03d.${ext}`,
-      ]
-      tempPaths.push(SEG_LIST_PATH)
-      let segExt = copySegmentExtension(inputExt)
-      try {
-        await runFFmpeg(ffmpeg, splitArgs(segExt))
-      } catch (err) {
-        // The muxer the name picks refused what is inside (an AAC, FLAC or WAV
-        // file named .mp3 failed at once with "ffmpeg exited with code 1"):
-        // split into Matroska instead, which takes any audio as it is.
-        if (!(err instanceof FFmpegExitError && err.kind === 'unknown') || segExt === ANY_AUDIO_SEGMENT_EXT) throw err
-        for (let i = 0; i < boundaries.length; i++) await deleteQuietly(ffmpeg, segSrc(i, segExt))
-        segExt = ANY_AUDIO_SEGMENT_EXT
-        await runFFmpeg(ffmpeg, splitArgs(segExt))
-      }
+      const { pieces, ext } = await splitForEncoding(ffmpeg, { input: inputPath, ext: inputExt, boundariesMs: boundaries })
+      await unmount(ffmpeg, INPUT_DIR)
+      const count = pieces.length
+      const starts = pieces.map((p) => p.startMs)
 
-      // The pieces it really made, and where each really starts (a copy split
-      // cuts on a packet, up to one frame from the time asked for). A file that
-      // ends sooner than the page thought (a length from the tags can be an
-      // estimate) has no pieces for the times past its end, and the chapters
-      // there have no audio: they are dropped instead of failing the run.
-      let list: Array<{ startMs: number; endMs: number }> | null = null
-      try {
-        list = parseSegmentList(new TextDecoder().decode(ownedBytes(await ffmpeg.readFile(SEG_LIST_PATH))))
-      } catch {
-        list = null
-      }
-      if (list && list.length < boundaries.length) {
-        boundaries = boundaries.slice(0, list.length)
-        durationMs = list[list.length - 1].endMs
+      // A file that ends sooner than the page thought (a length from the tags
+      // can be an estimate) has no pieces for the times past its end, and the
+      // chapters there have no audio: they are dropped instead of failing the run.
+      if (count < boundaries.length) {
+        durationMs = starts[count - 1] + pieces[count - 1].lengthMs
         chapters = chaptersWithin(chapters, durationMs)
       }
-      const segCount = boundaries.length
-      for (let i = 0; i < segCount; i++) tempPaths.push(segSrc(i, segExt))
-      const segStarts = list && list.length === segCount ? list.map((r) => r.startMs) : null
 
-      // 2. Hand the pieces to the browser as Blobs, so none stays in this
-      // page's memory while the workers encode them.
-      const segments: Blob[] = []
-      for (let i = 0; i < segCount; i++) segments.push(await takeBlob(ffmpeg, segSrc(i, segExt)))
-      await unmount(ffmpeg, INPUT_DIR)
-
-      // 3. Re-encode each piece to AAC across workers.
+      // 2. Re-encode each piece to AAC across workers.
       step = 'encoding'
-      const { parts, decodedSec } = await encodeSegmentsInWorkers(segments, {
-        ext: segExt,
-        args: (input, output, mix) => buildSegmentEncodeArgs({ input, output, bitrate, mix }),
+      const { parts, decodedSec } = await encodePiecesInWorkers(pieces, {
+        ext,
+        bitrate,
         mono,
         onProgress: ({ fraction, remainingMs }, done) =>
           emit({
             status: 'encoding',
             percent: Math.min(85, 10 + Math.round(fraction * 75)),
-            label: `Encoding chapters… (${done} of ${segCount} done)`,
+            label: `Encoding chapters… (${done} of ${count} done)`,
             fraction,
             remainingMs,
           }),
       })
       // The pieces of the original are done with: let the browser free them
       // before the join, which they made the run's memory peak (see compress.ts).
-      segments.length = 0
+      pieces.length = 0
       step = 'joining'
       await mountBlobs(ffmpeg, PARTS_DIR, parts.map((data, i) => ({ name: encName(i), data })))
 
-      // 4. Concat the pieces with their real decoded lengths + attach our
+      // 3. Concat the pieces with their real decoded lengths + attach our
       // chapters/cover. Re-encoding makes each piece slightly longer, so the
       // markers are moved through the pieces to stay on the audio.
       const listBody = buildTimedConcatList(
-        boundaries.map((_, i) => ({ name: `${PARTS_DIR}/${encName(i)}`, durationSec: decodedSec[i] })),
+        decodedSec.map((durationSec, i) => ({ name: `${PARTS_DIR}/${encName(i)}`, durationSec })),
       )
       await ffmpeg.writeFile(LIST_PATH, new TextEncoder().encode(listBody))
       tempPaths.push(LIST_PATH)
       const known = allKnown(decodedSec)
       const moved = known
-        ? chapters.map((c) => ({ ...c, startMs: remapThroughSegments(c.startMs, segStarts ?? boundaries, known) }))
+        ? chapters.map((c) => ({ ...c, startMs: remapThroughSegments(c.startMs, starts, known) }))
         : chapters
       const totalMs = known ? known.reduce((a, s) => a + s * 1000, 0) : durationMs
       await ffmpeg.writeFile(META_PATH, new TextEncoder().encode(buildEditMetadata(metadata, moved, totalMs, otherTags)))
 
-      emit({ status: 'muxing', percent: 88, label: 'Finalizing audiobook…' })
+      // Only the bar moves here: without `fraction` no time left is shown, which
+      // is that of the encoding.
+      const joined = (share: number) =>
+        emit({ status: 'muxing', percent: 88 + Math.round(share * 11), label: 'Finalizing audiobook…' })
+      joined(0)
       tempPaths.push(OUTPUT_PATH)
-      await runFFmpeg(ffmpeg, buildMergeMuxArgs({ listPath: LIST_PATH, coverPath, metaPath: META_PATH, output: OUTPUT_PATH, ownCover: true }))
+      const stopWatching = watchProgress(ffmpeg, joined, totalMs / 1000)
+      try {
+        await runFFmpeg(ffmpeg, buildMergeMuxArgs({ listPath: LIST_PATH, coverPath, metaPath: META_PATH, output: OUTPUT_PATH, ownCover: true }))
+      } finally {
+        stopWatching()
+      }
       await unmount(ffmpeg, PARTS_DIR)
       // Likewise the encoded pieces, before the finished book is read out.
       parts.length = 0
@@ -399,6 +307,8 @@ export async function chapterizeFile(opts: ChapterizeOptions): Promise<Blob> {
         ffmpeg,
         (mix) => buildChapterizeArgs({ input: inputPath, coverPath, metaPath: META_PATH, bitrate, output: OUTPUT_PATH, mix }),
         mono,
+        // Without `fraction` the time left starts over with it (useEta).
+        () => emit({ status: 'encoding', percent: 10, label: 'Encoding audiobook…' }),
       )
     } finally {
       stopWatching()

@@ -48,6 +48,17 @@ describe('parseChapterList: lists with times', () => {
     })
   })
 
+  it('reads times with more decimals than milliseconds, as ffmpeg writes them', () => {
+    expect(parseChapterList('0:00:00.000000 Intro\n0:16:41.250999 Chapter 1')).toEqual({
+      kind: 'timed',
+      skipped: 0,
+      chapters: [
+        { startMs: 0, title: 'Intro' },
+        { startMs: 1_001_250, title: 'Chapter 1' },
+      ],
+    })
+  })
+
   it("reads m4b-tool's chapters.txt", () => {
     const list = parseChapterList('00:00:00.000 Prologue\n00:10:12.345 Chapter 1\n')
     expect(list).toEqual({
@@ -211,12 +222,14 @@ describe('rows with an exact start', () => {
     expect(chapterRow({ startMs: -23, title: '' }, 0)).toMatchObject({ timeStr: '0:00:00', exactMs: 0 })
   })
 
-  it('gives a mark past the end the whole second before it, so the book can still be saved', () => {
-    const last = chapterRow({ startMs: 100_700, title: 'The End' }, 100_400)
-    expect(checkRows([chapterRow({ startMs: 0, title: '' }, 100_400), last], 100_400)).toEqual({
-      starts: [0, 100_000],
-      problems: [null, null],
-    })
+  it('gives a mark right at the end, or just past it, the last millisecond, so the book can still be saved', () => {
+    const book = (durationMs: number, endMark: number) =>
+      checkRows([0, endMark].map((startMs) => chapterRow({ startMs, title: '' }, durationMs)), durationMs)
+    expect(book(100_400, 100_400)).toEqual({ starts: [0, 100_399], problems: [null, null] })
+    expect(book(100_400, 100_700)).toEqual({ starts: [0, 100_399], problems: [null, null] })
+    expect(book(100_000, 100_000)).toEqual({ starts: [0, 99_999], problems: [null, null] })
+    // One that is really past the end is for the user to change.
+    expect(book(100_000, 101_000)).toEqual({ starts: [0, 101_000], problems: [null, 'past-end'] })
   })
 })
 
@@ -248,10 +261,15 @@ describe('checkRows', () => {
 
   it('calls a typed time taken when another row shows it, though that one starts a little later', () => {
     expect(checkRows([own(0), own(5_100), typed('0:00:05')], 0).problems).toEqual([null, null, 'taken'])
-    expect(checkRows([own(0), typed('5'), own(5_100)], 0).problems).toEqual([null, null, 'taken'])
+    // Whichever comes first in the list, the typed one is the one to change.
+    expect(checkRows([own(0), typed('5'), own(5_100)], 0).problems).toEqual([null, 'taken', null])
     expect(checkRows([own(0), typed('0:00:05'), typed('0:00:05')], 0).problems).toEqual([null, null, 'taken'])
     expect(checkRows([own(23), typed('0:00:00')], 0).problems).toEqual([null, 'taken'])
-    expect(checkRows([own(0), own(5_100), own(5_100)], 0).problems).toEqual([null, null, 'taken'])
+  })
+
+  it("lets a book's own marks be at the same moment: a part's heading and its first chapter", () => {
+    expect(checkRows([own(0), own(5_100), own(5_100)], 60_000)).toEqual({ starts: [0, 5_100, 5_100], problems: [null, null, null] })
+    expect(checkRows([own(0), own(0), own(9_000)], 60_000)).toEqual({ starts: [0, 0, 9_000], problems: [null, null, null] })
   })
 
   it('takes a typed time with decimals as meant, next to one in the same second', () => {
@@ -279,18 +297,31 @@ describe('timedRows', () => {
     expect(leftOut).toBe(0)
   })
 
-  it('leaves out chapters past the end, or in the same second as the one before', () => {
+  it('leaves out chapters past the end, or at the same moment as the one before', () => {
     const { rows, leftOut } = timedRows(
       [
         { startMs: 0, title: 'A' },
         { startMs: 10_100, title: 'B' },
-        { startMs: 10_900, title: 'B again' },
+        { startMs: 10_100, title: 'B again' },
         { startMs: 200_000, title: 'Past the end' },
       ],
       100_000,
     )
     expect(rows.map((r) => r.title)).toEqual(['A', 'B'])
     expect(leftOut).toBe(2)
+  })
+
+  it('keeps two chapters in one second, each at its own start', () => {
+    const { rows, leftOut } = timedRows(
+      [
+        { startMs: 0, title: 'A' },
+        { startMs: 10_100, title: 'Part Two' },
+        { startMs: 10_900, title: 'Chapter 1' },
+      ],
+      100_000,
+    )
+    expect(leftOut).toBe(0)
+    expect(checkRows(rows, 100_000)).toEqual({ starts: [0, 10_100, 10_900], problems: [null, null, null] })
   })
 
   it('gives the same chapters when a copied list is pasted back', () => {

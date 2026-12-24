@@ -1,8 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
   buildChapterizeArgs,
-  buildSegmentBoundaries,
-  buildSegmentTimes,
   chapterLengthsMs,
   chaptersWithin,
   proposeEqualChapters,
@@ -60,44 +58,14 @@ describe('proposeEqualChapters', () => {
     expect(Math.max(...starts)).toBeLessThan(240000)
   })
 
+  it('makes no chapter of the last fraction of a second', () => {
+    // A 60-minute MP3 is a few milliseconds longer than 60 minutes.
+    expect(proposeEqualChapters(3_600_010, { intervalMs: 1_200_000 })).toEqual([0, 1_200_000, 2_400_000])
+    expect(proposeEqualChapters(3_601_000, { intervalMs: 1_200_000 })).toEqual([0, 1_200_000, 2_400_000, 3_600_000])
+  })
+
   it('falls back to a single chapter for unknown duration', () => {
     expect(proposeEqualChapters(0, { count: 5 })).toEqual([0])
-  })
-})
-
-describe('buildSegmentBoundaries', () => {
-  it('keeps the user chapters when none exceed the max segment length', () => {
-    const b = buildSegmentBoundaries([0, 600_000, 1_200_000], 1_800_000, 3_600_000)
-    expect(b).toEqual([0, 600_000, 1_200_000])
-  })
-
-  it('inserts extra splits so no segment exceeds the cap (few chapters)', () => {
-    // one chapter over a 50-minute file, 20-minute cap → split at 20 and 40 min
-    const b = buildSegmentBoundaries([0], 3_000_000, 1_200_000)
-    expect(b).toEqual([0, 1_200_000, 2_400_000])
-  })
-
-  it('caps within each user chapter independently', () => {
-    const b = buildSegmentBoundaries([0, 3_600_000], 5_400_000, 1_200_000)
-    expect(b).toEqual([0, 1_200_000, 2_400_000, 3_600_000, 4_800_000])
-  })
-
-  it('makes no cut within a second of the one before: an MP3 piece of a few milliseconds has no audio', () => {
-    // Exact marks can be this close; rounded to whole seconds they never were.
-    expect(buildSegmentBoundaries([0, 5_998, 6_003, 6_990, 7_000, 9_000], 20_000)).toEqual([0, 5_998, 7_000, 9_000])
-    expect(buildSegmentBoundaries([0, 400, 1_000], 20_000)).toEqual([0, 1_000])
-  })
-
-  it('always begins at 0 and ignores marks past the end', () => {
-    const b = buildSegmentBoundaries([600_000, 9_999_000], 1_000_000, 3_600_000)
-    expect(b[0]).toBe(0)
-    expect(b).toEqual([0, 600_000])
-  })
-})
-
-describe('buildSegmentTimes', () => {
-  it('joins every boundary after the first as seconds', () => {
-    expect(buildSegmentTimes([0, 1_200_000, 2_400_000])).toBe('1200.000,2400.000')
   })
 })
 

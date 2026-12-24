@@ -90,6 +90,36 @@ describe('trackEncode', () => {
     expect(reports.at(-1)).toMatchObject({ fraction: 1, said: 0 })
   })
 
+  it('never goes back when a job is done a second time (a mono mix that cancelled out)', () => {
+    const pace = trackEncode({ weights: [100, 100], order: [0, 1], workers: 1 })
+    pace.next()
+    vi.advanceTimersByTime(10_000)
+    pace.update(0, 0.9)
+    const before = pace.progress().fraction
+    pace.update(0, 0.05)
+    expect(pace.progress().fraction).toBe(before)
+    pace.update(0, 0.95)
+    expect(pace.progress().fraction).toBeCloseTo(0.475)
+  })
+
+  it('leaves the time a job only read up to its own part out of its pace', () => {
+    const timeLeft = (restart: boolean) => {
+      const pace = trackEncode({ weights: [600, 600], order: [0, 1], workers: 1 })
+      pace.next()
+      // Twenty seconds of reading, then a tenth of the job in ten seconds.
+      for (let sec = 0; sec < 20; sec++) {
+        vi.advanceTimersByTime(1000)
+        if (restart) pace.restart(0)
+      }
+      vi.advanceTimersByTime(10_000)
+      pace.update(0, 0.1)
+      return pace.progress().remainingMs! / 1000
+    }
+    // 19 more tenths of 10 seconds.
+    expect(timeLeft(true)).toBeCloseTo(190, 0)
+    expect(timeLeft(false)).toBeGreaterThan(500)
+  })
+
   it('hands out every job once, in the order given', () => {
     const pace = trackEncode({ weights: [1, 5, 3], order: [1, 2, 0], workers: 2 })
     expect([pace.next(), pace.next(), pace.next(), pace.next()]).toEqual([1, 2, 0, undefined])
