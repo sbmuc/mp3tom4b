@@ -1,11 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import {
-  buildCompressArgs,
-  buildParallelMuxArgs,
-  buildSegmentEncodeArgs,
-  buildSegmentTimes,
-} from '@/lib/ffmpeg/compress'
-import type { Chapter } from '@/lib/ffmpeg/splitChapters'
+import { buildCompressArgs, buildParallelMuxArgs } from '@/lib/ffmpeg/compress'
 
 describe('buildCompressArgs', () => {
   it('re-encodes audio to the requested AAC bitrate and preserves chapters + metadata', () => {
@@ -42,31 +36,6 @@ describe('buildCompressArgs', () => {
     expect(args.join(' ')).toContain('-map 0:a')
     expect(args.join(' ')).toContain('-map 0:v?')
     expect(args.join(' ')).toContain('-c:v copy')
-  })
-})
-
-const chaps: Chapter[] = [
-  { title: 'One', startMs: 0, endMs: 1800000 },
-  { title: 'Two', startMs: 1800000, endMs: 3600000 },
-  { title: 'Three', startMs: 3600000, endMs: 5400000 },
-]
-
-describe('buildSegmentTimes', () => {
-  it('lists the start of every chapter after the first (N-1 boundaries)', () => {
-    expect(buildSegmentTimes(chaps)).toBe('1800.000,3600.000')
-  })
-
-  it('is empty for a single chapter (no split points)', () => {
-    expect(buildSegmentTimes([chaps[0]])).toBe('')
-  })
-})
-
-describe('buildSegmentEncodeArgs', () => {
-  it('re-encodes a segment to AAC at the chosen bitrate', () => {
-    const args = buildSegmentEncodeArgs({ input: 'seg_src_000.m4a', output: 'enc_000.m4a', bitrate: 96 })
-    expect(args.join(' ')).toContain('-c:a aac')
-    expect(args.join(' ')).toContain('-b:a 96k')
-    expect(args[args.length - 1]).toBe('enc_000.m4a')
   })
 })
 

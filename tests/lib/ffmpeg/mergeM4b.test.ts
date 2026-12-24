@@ -91,6 +91,15 @@ describe('buildMergeMetadata', () => {
     expect(out).toContain('title=Part 2')
   })
 
+  it('never lets the last chapter end before it starts, which ffmpeg refuses', () => {
+    // A mark for the end that sits just past the end of the audio.
+    const out = buildMergeMetadata(meta, [
+      parts[0],
+      { durationMs: 60_220, title: 'Part 2', chapters: [{ title: 'A', startMs: 0, endMs: 60_224 }, { title: 'End', startMs: 60_224, endMs: 60_224 }] },
+    ])
+    expect(out).toContain('START=3660224\nEND=3660224\ntitle=End')
+  })
+
   it('escapes metadata and titles', () => {
     const out = buildMergeMetadata(
       { ...meta, title: 'A=B; C#D' },

@@ -57,9 +57,15 @@ export function channelsCancelOut(log: string[]): boolean {
 
 /**
  * Run an encode whose arguments take the mix as a filter: with it when `mono`,
- * without it otherwise. Throws when ffmpeg fails (see runFFmpeg).
+ * without it otherwise. `onAgain` is called when it has to be done a second
+ * time. Throws when ffmpeg fails (see runFFmpeg).
  */
-export async function runEncode(ffmpeg: FFmpeg, args: (mix?: string) => string[], mono: boolean): Promise<void> {
+export async function runEncode(
+  ffmpeg: FFmpeg,
+  args: (mix?: string) => string[],
+  mono: boolean,
+  onAgain?: () => void,
+): Promise<void> {
   if (!mono) return runFFmpeg(ffmpeg, args())
   const log: string[] = []
   const onLog = ({ message }: { message: string }) => {
@@ -72,5 +78,7 @@ export async function runEncode(ffmpeg: FFmpeg, args: (mix?: string) => string[]
   } finally {
     ffmpeg.off('log', onLog)
   }
-  if (channelsCancelOut(log)) await runFFmpeg(ffmpeg, args(MONO_MIX_RIGHT_TURNED_OVER))
+  if (!channelsCancelOut(log)) return
+  onAgain?.()
+  await runFFmpeg(ffmpeg, args(MONO_MIX_RIGHT_TURNED_OVER))
 }

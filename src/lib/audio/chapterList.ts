@@ -18,8 +18,9 @@ export type ParsedChapterList =
   | { kind: 'titles'; titles: string[] }
 
 // 1:02:03, 02:03, 1:02:03.500, 00:01:02,5 (subtitle style). Minutes may run
-// past 59 without hours ("75:30"), as some lists write them.
-const TIME = String.raw`(\d{1,3}):([0-5]?\d)(?::([0-5]\d))?(?:[.,](\d{1,3}))?`
+// past 59 without hours ("75:30"), as some lists write them. Decimals past the
+// milliseconds (ffmpeg writes six) are read over.
+const TIME = String.raw`(\d{1,3}):([0-5]?\d)(?::([0-5]\d))?(?:[.,](\d{1,3})\d*)?`
 
 // "0:00:00 Title", "[12:34] Title", "(1:02:03) - Title", "00:00:00.000 Title"
 const LEADING_TIME = new RegExp(String.raw`^[\[(]?${TIME}[\])]?(?:\s*[-–—|:.,)]\s*|\s+|$)(.*)$`)
@@ -183,13 +184,14 @@ export interface ChapterRow {
 }
 
 /**
- * The row for a chapter in audio of `durationMs` (0: not known). A mark past
- * the end gets the whole second it is shown as, which can still be in the audio.
+ * The row for a chapter in audio of `durationMs` (0: not known). A mark right
+ * at the end, or less than a second past it, gets the last millisecond: some
+ * books have one there, and it doesn't have to be removed to save the book.
  */
 export function chapterRow({ startMs, title }: ListedChapter, durationMs: number): ChapterRow {
-  const ms = Math.max(0, Math.round(startMs))
-  const timeStr = formatClock(ms)
-  return durationMs > 0 && ms >= durationMs ? { timeStr, title } : { timeStr, title, exactMs: ms }
+  let exactMs = Math.max(0, Math.round(startMs))
+  if (durationMs > 0 && exactMs >= durationMs && exactMs < durationMs + 1000) exactMs = Math.ceil(durationMs) - 1
+  return { timeStr: formatClock(exactMs), title, exactMs }
 }
 
 /** The exact start of a row whose time wasn't changed, else null. */
@@ -209,32 +211,35 @@ export type RowProblem = 'not-a-time' | 'past-end' | 'taken'
  * what is wrong with its time, if anything. The first chapter starts where the
  * audio does: a mark a fraction of a second in is shown as 0:00:00 and counts
  * as that. A typed time that another row shows is taken, though that row may
- * start a fraction of a second later; two marks of the file's own can be in the
- * same second. Pure.
+ * start a fraction of a second later. Marks that came with the file or the list
+ * can be in the same second, or at the same moment (a part's heading and its
+ * first chapter): that is how the book is. Pure.
  */
 export function checkRows(
   rows: ChapterRow[],
   durationMs: number,
 ): { starts: Array<number | null>; problems: Array<RowProblem | null> } {
   const starts = rows.map(rowStartMs)
-  const earliest = Math.min(...starts.filter((s): s is number => s !== null))
-  const first = starts.indexOf(earliest)
-  if (first >= 0 && earliest < 1000 && unchangedStartMs(rows[first]) !== null) starts[first] = 0
+  const exact = rows.map((row) => unchangedStartMs(row) !== null)
+  let first = -1
+  starts.forEach((ms, i) => {
+    if (ms !== null && (first < 0 || ms < starts[first]!)) first = i
+  })
+  if (first >= 0 && exact[first] && starts[first]! < 1000) starts[first] = 0
 
-  const seen = new Set<number>()
-  // The seconds shown by rows with their own exact start, and by typed ones.
-  const exactSeconds = new Set<number>()
-  const typedSeconds = new Set<number>()
-  const problems = rows.map((row, i): RowProblem | null => {
-    const ms = starts[i]
+  const problems = starts.map((ms): RowProblem | null => {
     if (ms === null) return 'not-a-time'
-    if (durationMs > 0 && ms >= durationMs) return 'past-end'
-    const exact = unchangedStartMs(row) !== null
-    const second = exact || ms % 1000 === 0 ? Math.floor(ms / 1000) : null
-    if (seen.has(ms) || (second !== null && (exact ? typedSeconds : exactSeconds).has(second))) return 'taken'
-    seen.add(ms)
-    if (second !== null) (exact ? exactSeconds : typedSeconds).add(second)
-    return null
+    return durationMs > 0 && ms >= durationMs ? 'past-end' : null
+  })
+  // What a typed time can't be: the start of another row, or the time it shows.
+  const taken = new Set<number>()
+  starts.forEach((ms, i) => {
+    if (exact[i] && problems[i] === null) taken.add(ms!).add(Math.floor(ms! / 1000) * 1000)
+  })
+  starts.forEach((ms, i) => {
+    if (exact[i] || problems[i] !== null) return
+    if (taken.has(ms!)) problems[i] = 'taken'
+    taken.add(ms!)
   })
   return { starts, problems }
 }
@@ -242,21 +247,20 @@ export function checkRows(
 /**
  * Chapter rows from a list of chapters (a cue sheet's tracks, the chapters a
  * file has, or a pasted list), each with its exact start. The first starts at
- * 0:00:00; chapters past the end of the audio, or a second one in the same
- * second, are left out and counted. A blank title becomes "Chapter N".
+ * 0:00:00; chapters past the end of the audio, or a second one at the same
+ * moment, are left out and counted. A blank title becomes "Chapter N".
  */
 export function timedRows(chapters: ListedChapter[], durationMs: number): { rows: ChapterRow[]; leftOut: number } {
   const rows: ChapterRow[] = []
-  let lastSec = -1
+  let last = -1
   let leftOut = 0
   chapters.forEach((c, i) => {
-    const ms = i === 0 ? 0 : c.startMs
-    const sec = Math.floor(ms / 1000)
-    if ((durationMs > 0 && ms >= durationMs) || sec <= lastSec) {
+    const ms = i === 0 ? 0 : Math.round(c.startMs)
+    if ((durationMs > 0 && ms >= durationMs) || ms <= last) {
       leftOut++
       return
     }
-    lastSec = sec
+    last = ms
     rows.push(chapterRow({ startMs: ms, title: c.title.trim() || `Chapter ${rows.length + 1}` }, durationMs))
   })
   return { rows, leftOut }

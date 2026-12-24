@@ -8,6 +8,7 @@ import type { ShortChapter } from '@/types'
 import OutputPreview from '@/components/OutputPreview'
 import WhereToListen from '@/components/WhereToListen'
 import EditResultButton from '@/components/EditResultButton'
+import ChangedNote from '@/components/ChangedNote'
 import { safeFileName } from '@/lib/format/fileName'
 
 function ensureM4bExtension(name: string): string {
@@ -26,7 +27,8 @@ function shortChapterText(short: ShortChapter[]): string {
 
 export default function DownloadCard() {
   const outputBlob = useConversionStore((s) => s.outputBlob)
-  const metadata = useConversionStore((s) => s.metadata)
+  const madeWith = useConversionStore((s) => s.outputMadeWith)
+  const metadata = useConversionStore((s) => s.outputMadeWith ?? s.metadata)
   const fileCount = useConversionStore((s) => s.files.length)
   const reset = useConversionStore((s) => s.reset)
   const shortChapters = useConversionStore((s) => s.shortChapters)
@@ -114,6 +116,17 @@ export default function DownloadCard() {
           )}
         </div>
       </div>
+
+      {madeWith && (
+        <ChangedNote
+          running={false}
+          again={
+            canUpdate
+              ? '“Update M4B” puts them in, without encoding the audio again.'
+              : 'Convert again to include them.'
+          }
+        />
+      )}
 
       {shortChapters.length > 0 && (
         <div

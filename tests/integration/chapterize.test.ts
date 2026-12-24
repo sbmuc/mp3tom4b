@@ -13,12 +13,14 @@ vi.mock('@ffmpeg/util', () => ({
 }))
 
 import { chapterizeFile } from '@/lib/ffmpeg/chapterize'
+import { probeChapters } from '@/lib/ffmpeg/splitChapters'
 import {
   META,
   TEN_ODD_CHAPTERS,
   analyze,
   expectAppleDecodes,
   expectChaptersMatchAudio,
+  longSilentMp3,
   longToneFile,
   total,
   type ToneSpec,
@@ -29,8 +31,9 @@ beforeAll(() => {
 })
 
 // Each cut costs a fixed lead (see expectChaptersMatchAudio); what matters is
-// that it doesn't grow and the marker never lands after the sound.
-const SPLIT_LEAD_MS = 130
+// that it doesn't grow and the marker never lands after the sound. It was up to
+// 122 ms while an MP3's pieces lost their first sound, and is 92 at most now.
+const SPLIT_LEAD_MS = 100
 
 async function chapterize(
   specs: ToneSpec[],
@@ -45,7 +48,7 @@ async function chapterize(
     at += t.sec
     return { startMs, title: `Part ${i + 1}` }
   })
-  for (const startMs of o.extraStartsMs ?? []) chapters.push({ startMs, title: 'Past the end' })
+  for (const startMs of o.extraStartsMs ?? []) chapters.push({ startMs, title: `At ${startMs}` })
   const labels: string[] = []
   const blob = await chapterizeFile({
     file,
@@ -109,6 +112,34 @@ describe('chapterizeFile — parallel path', () => {
       expect(start).toBeGreaterThan(second - 30)
       expect(start).toBeLessThan(second + 60)
     }
+  })
+
+  // The same for a mark for the end of the book, which some lists have.
+  it('takes a chapter that starts right before the end', async () => {
+    const specs = TEN_ODD_CHAPTERS.slice(0, 3)
+    const end = Math.round(total(specs) * 1000) - 15
+    const a = await analyze(await chapterize(specs, 'mp3', { extraStartsMs: [end] }))
+    expect(a.decodeErrors).toEqual([])
+    expect(a.chapters.map((c) => c.title)).toEqual(['Part 1', 'Part 2', 'Part 3', `At ${end}`])
+    expect(Math.abs(a.chapters[3].startMs - end)).toBeLessThan(SPLIT_LEAD_MS)
+  })
+
+  // Long chapters are cut every 20 minutes. One of 20 minutes and a bit left a
+  // last piece of a single frame, with the same error.
+  it('takes a chapter of just over 20 minutes', async () => {
+    const second = 1_200_060
+    const blob = await chapterizeFile({
+      file: await longSilentMp3(1205),
+      chapters: [{ startMs: 0, title: 'One' }, { startMs: second, title: 'Two' }],
+      metadata: META,
+      cover: { mode: 'remove' },
+      bitrate: 32,
+      durationMs: 1_205_000,
+    })
+    const chapters = await probeChapters(new File([blob], 'long.m4b'))
+    expect(chapters.map((c) => c.title)).toEqual(['One', 'Two'])
+    // Its frames are 72 ms.
+    expect(Math.abs(chapters[1].startMs - second)).toBeLessThan(200)
   })
 
   it('keeps the chapters on the audio for a long WAV', async () => {

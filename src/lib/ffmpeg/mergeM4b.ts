@@ -114,7 +114,9 @@ export function buildMergeMetadata(
   const marks: ChapterMark[] = starts.map((s, i) => ({
     title: s.title,
     startMs: s.startMs,
-    endMs: i < starts.length - 1 ? starts[i + 1].startMs : total,
+    // A last mark can sit just past the end of its audio; one that ends before
+    // it starts is refused by ffmpeg.
+    endMs: i < starts.length - 1 ? starts[i + 1].startMs : Math.max(total, s.startMs),
   }))
 
   const chapterBody = buildFFMetadata(marks).replace(/^;FFMETADATA1\n/, '')

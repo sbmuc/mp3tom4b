@@ -2,7 +2,6 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react'
 import Link from 'next/link'
-import { useDropzone } from 'react-dropzone'
 import {
   AlertTriangle,
   Check,
@@ -22,6 +21,7 @@ import { probeM4bInfo, UNREADABLE_M4B, type M4bProbeInfo } from '@/lib/ffmpeg/pr
 import { resetFFmpegAfterFailure, terminateFFmpeg } from '@/lib/ffmpeg/client'
 import { useWakeLock } from '@/lib/hooks/useWakeLock'
 import { useEta } from '@/lib/hooks/useEta'
+import { useRunInputs } from '@/lib/hooks/useRunInputs'
 import { isWorking } from '@/lib/progress'
 import { extractMetadata } from '@/lib/audio/metadata'
 import {
@@ -37,6 +37,8 @@ import { formatBytes, formatDuration } from '@/lib/audio/format'
 import type { Bitrate, ConversionProgress } from '@/types'
 import OutputPreview from '@/components/OutputPreview'
 import ToolError from '@/components/ToolError'
+import ToolDropZone from '@/components/ToolDropZone'
+import ChangedNote from '@/components/ChangedNote'
 import DropPrompt from '@/components/DropPrompt'
 import EditResultButton from '@/components/EditResultButton'
 import MonoOption from '@/components/MonoOption'
@@ -149,12 +151,22 @@ export default function M4bCompressor() {
     }
   }, [])
 
-  const { getRootProps, getInputProps, isDragActive } = useDropzone({ onDrop, multiple: false })
+  const downloadName = (() => {
+    const author = tags?.author ? safeFileName(tags.author) : ''
+    const title = tags?.title ? safeFileName(tags.title) : ''
+    if (author && title) return `${author} - ${title}.m4b`
+    // Falling back to the original name would collide with the source file in
+    // the same folder ("book (1).m4b"); mark it as the compressed copy.
+    if (file) return `${safeFileName(fileBaseName(file.name))} (compressed).m4b`
+    return 'audiobook.m4b'
+  })()
+  const { startRun, madeName, changed } = useRunInputs(downloadName, [bitrate, mono])
 
   const handleCompress = async () => {
     if (!file || !probe || isRunning || wontShrink) return
     cancelledRef.current = false
     setOutputBlob(null)
+    startRun()
     const startedAt = Date.now()
     // Sent with the result either way, so a failure shows how big the book was.
     const shape = {
@@ -219,38 +231,20 @@ export default function M4bCompressor() {
       ? Math.round((1 - estimatedBytes / file.size) * 100)
       : null
 
-  const downloadName = (() => {
-    const author = tags?.author ? safeFileName(tags.author) : ''
-    const title = tags?.title ? safeFileName(tags.title) : ''
-    if (author && title) return `${author} - ${title}.m4b`
-    // Falling back to the original name would collide with the source file in
-    // the same folder ("book (1).m4b"); mark it as the compressed copy.
-    if (file) return `${safeFileName(fileBaseName(file.name))} (compressed).m4b`
-    return 'audiobook.m4b'
-  })()
-
   return (
     <div className="mt-4">
       {/* Drop zone */}
-      <div
-        {...getRootProps()}
-        role="button"
-        aria-label="Drop an M4B or M4A audiobook here, or press Enter to browse"
-        className={`flex cursor-pointer flex-col items-center justify-center rounded-xl border-2 border-dashed px-6 py-12 text-center transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-accent-500 ${
-          isDragActive
-            ? 'border-accent-500 bg-accent-50 dark:border-accent-400 dark:bg-accent-950/40'
-            : 'border-zinc-300 hover:border-zinc-400 dark:border-zinc-700 dark:hover:border-zinc-600'
-        }`}
-      >
-        <input {...getInputProps()} aria-label="Choose an M4B to compress" accept=".m4b,.m4a,audio/mp4,audio/x-m4a" />
-        <Upload size={32} className="text-zinc-400 dark:text-zinc-500" aria-hidden="true" />
-        <p className="mt-3 text-base font-medium text-zinc-800 dark:text-zinc-100">
-          {isDragActive ? 'Drop your M4B here' : <DropPrompt mouse="Drop a finished M4B, or click to browse" touch="Tap to choose a finished M4B" />}
-        </p>
-        <p className="mt-1 font-mono text-xs text-zinc-500 dark:text-zinc-400">
-          M4B · M4A · one file · chapters and cover are preserved
-        </p>
-      </div>
+      <ToolDropZone
+        onDrop={onDrop}
+        busy={isRunning}
+        reading={probing}
+        label="Drop an M4B or M4A audiobook here, or press Enter to browse"
+        inputLabel="Choose an M4B to compress"
+        accept=".m4b,.m4a,audio/mp4,audio/x-m4a"
+        prompt={<DropPrompt mouse="Drop a finished M4B, or click to browse" touch="Tap to choose a finished M4B" />}
+        dropPrompt="Drop your M4B here"
+        formats="M4B · M4A · one file · chapters and cover are preserved"
+      />
 
       {inputError && (
         <div
@@ -304,8 +298,9 @@ export default function M4bCompressor() {
             <button
               type="button"
               onClick={handleReset}
+              disabled={isRunning}
               aria-label="Remove file"
-              className="shrink-0 rounded p-1 text-zinc-500 dark:text-zinc-400 hover:text-zinc-700 focus:outline-none focus-visible:ring-2 focus-visible:ring-accent-500 dark:hover:text-zinc-200"
+              className="shrink-0 rounded p-1 text-zinc-500 hover:text-zinc-700 focus:outline-none focus-visible:ring-2 focus-visible:ring-accent-500 disabled:cursor-not-allowed disabled:opacity-40 dark:text-zinc-400 dark:hover:text-zinc-200"
             >
               <X size={16} aria-hidden="true" />
             </button>
@@ -440,6 +435,10 @@ export default function M4bCompressor() {
         <ToolError title="Compression failed." message={progress.label} onDismiss={() => setProgress(idleProgress)} />
       )}
 
+      {changed && (isRunning || outputBlob) && (
+        <ChangedNote running={isRunning} again="Compress again to include them." />
+      )}
+
       {/* Download */}
       {outputBlob && downloadUrl && (
         <div
@@ -450,7 +449,7 @@ export default function M4bCompressor() {
             <div className="flex-1">
               <p className="font-semibold text-emerald-900 dark:text-emerald-100">Your compressed audiobook is ready</p>
               <p className="mt-0.5 font-mono text-xs text-emerald-700 dark:text-emerald-300">
-                {downloadName} · {formatBytes(outputBlob.size)}
+                {madeName} · {formatBytes(outputBlob.size)}
                 {file && outputBlob.size < file.size && (
                   <> · {Math.round((1 - outputBlob.size / file.size) * 100)}% smaller</>
                 )}
@@ -461,7 +460,7 @@ export default function M4bCompressor() {
           <div className="mt-4 flex flex-wrap gap-2">
             <a
               href={downloadUrl}
-              download={downloadName}
+              download={madeName}
               onClick={() => setDownloaded(true)}
               className={`inline-flex items-center gap-2 rounded-md px-4 py-2 text-sm font-semibold focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 ${
                 downloaded
@@ -480,9 +479,9 @@ export default function M4bCompressor() {
               <RotateCcw size={14} aria-hidden="true" />
               Compress another
             </button>
-            <EditResultButton blob={outputBlob} fileName={downloadName} />
+            <EditResultButton blob={outputBlob} fileName={madeName} />
           </div>
-          <OutputPreview file={outputBlob} fileName={downloadName} />
+          <OutputPreview file={outputBlob} fileName={madeName} />
         </div>
       )}
     </div>

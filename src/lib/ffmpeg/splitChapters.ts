@@ -12,6 +12,15 @@ export interface Chapter {
   endMs: number
 }
 
+/**
+ * The chapters with audio of their own. The heading of a part can start at
+ * the same moment as its first chapter: a file for each would give the heading
+ * the rest of the book, since a chapter without a length runs to the end.
+ */
+export function chaptersWithAudio(chapters: Chapter[]): Chapter[] {
+  return chapters.filter((ch, i) => chapters[i + 1]?.startMs !== ch.startMs)
+}
+
 function unescapeMetadataValue(value: string): string {
   // Inverse of the escaping in chapters.ts (\, =, ;, #, newline are backslash-escaped).
   return value.replace(/\\([\\=;#\n])/g, '$1')
