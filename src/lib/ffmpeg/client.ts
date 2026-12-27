@@ -53,6 +53,21 @@ const activeWorkers = new Set<FFmpeg>()
 // on shared module state inside @ffmpeg/ffmpeg.
 let workerLoadLock: Promise<void> = Promise.resolve()
 
+// Everyone waiting for an engine that isn't ready yet. Terminating the engines
+// didn't reach those: a run cancelled while one was loading went on after it,
+// out of sight, and got in the way of the run started since ("Conversion
+// failed", Dec 2026).
+const waiting = new Set<() => void>()
+
+/** Wait for this, or until everything is stopped: then with the error a terminated engine gives. */
+function unlessStopped<T>(ready: Promise<T>): Promise<T> {
+  return new Promise((resolve, reject) => {
+    const stop = () => reject(new Error('called FFmpeg.terminate()'))
+    waiting.add(stop)
+    ready.then(resolve, reject).finally(() => waiting.delete(stop))
+  })
+}
+
 /**
  * Fetch one core file into a blob: URL. A network failure, a blocked request
  * or an HTTP error (fetch doesn't reject on a 404, and a page of HTML would
@@ -76,6 +91,29 @@ async function coreBlobUrl(url: string, type: string): Promise<string> {
   }
 }
 
+/** Download the core, unless that was done already, and start an instance with it. */
+async function loadFFmpeg(): Promise<FFmpeg> {
+  if (!coreBlobURL || !wasmBlobURL) {
+    ;[coreBlobURL, wasmBlobURL] = await Promise.all([
+      coreBlobUrl(CORE_JS_URL, 'text/javascript'),
+      coreBlobUrl(CORE_WASM_URL, 'application/wasm'),
+    ])
+  }
+  const ffmpeg = new FFmpeg()
+  try {
+    await ffmpeg.load({ coreURL: coreBlobURL, wasmURL: wasmBlobURL })
+  } catch (err) {
+    try {
+      ffmpeg.terminate()
+    } catch {
+      // never started
+    }
+    throw err
+  }
+  rememberCoreSeen()
+  return ffmpeg
+}
+
 /**
  * Lazy-load and cache the singleton FFmpeg instance used for concat + mux.
  * A failed load is forgotten, so the next call (a retry) starts over instead
@@ -83,37 +121,24 @@ async function coreBlobUrl(url: string, type: string): Promise<string> {
  */
 export async function getFFmpeg(): Promise<FFmpeg> {
   if (instance) return instance
-  if (loadPromise) return loadPromise
-
-  const attempt = (async () => {
-    if (!coreBlobURL || !wasmBlobURL) {
-      ;[coreBlobURL, wasmBlobURL] = await Promise.all([
-        coreBlobUrl(CORE_JS_URL, 'text/javascript'),
-        coreBlobUrl(CORE_WASM_URL, 'application/wasm'),
-      ])
-    }
-    const ffmpeg = new FFmpeg()
-    try {
-      await ffmpeg.load({ coreURL: coreBlobURL, wasmURL: wasmBlobURL })
-    } catch (err) {
-      try {
-        ffmpeg.terminate()
-      } catch {
-        // never started
-      }
-      throw err
-    }
-
-    instance = ffmpeg
-    rememberCoreSeen()
-    return ffmpeg
-  })()
-  loadPromise = attempt
-  attempt.catch(() => {
-    if (loadPromise === attempt) loadPromise = null
-  })
-
-  return attempt
+  if (!loadPromise) {
+    const attempt = loadFFmpeg()
+    loadPromise = attempt
+    attempt.then(
+      (ffmpeg) => {
+        // Stopped while it loaded, it's still good for the next run, unless that
+        // one began a load of its own. Whichever was ready last used to get the
+        // place, also halfway a run, which then missed the files it had put in
+        // the other.
+        if (!instance && (!loadPromise || loadPromise === attempt)) instance = ffmpeg
+        else ffmpeg.terminate()
+      },
+      () => {
+        if (loadPromise === attempt) loadPromise = null
+      },
+    )
+  }
+  return unlessStopped(loadPromise)
 }
 
 /**
@@ -132,10 +157,16 @@ export async function createWorkerFFmpeg(): Promise<FFmpeg> {
     release = r
   })
   try {
-    await previous
+    await unlessStopped(previous)
     const ffmpeg = new FFmpeg()
-    await ffmpeg.load({ coreURL: coreBlobURL!, wasmURL: wasmBlobURL! })
+    // Before it has loaded, so a stop ends that too.
     activeWorkers.add(ffmpeg)
+    try {
+      await ffmpeg.load({ coreURL: coreBlobURL!, wasmURL: wasmBlobURL! })
+    } catch (err) {
+      releaseWorkerFFmpeg(ffmpeg)
+      throw err
+    }
     return ffmpeg
   } finally {
     release()
@@ -168,7 +199,8 @@ export function ffmpegLoadingLabel(): string {
 
 /**
  * Terminate the singleton and all active worker instances, then reset state
- * so the next getFFmpeg() call starts fresh. Safe to call mid-conversion.
+ * so the next getFFmpeg() call starts fresh. Safe to call mid-conversion, also
+ * while an engine is still loading.
  */
 export function terminateFFmpeg(): void {
   if (instance) {
@@ -188,6 +220,7 @@ export function terminateFFmpeg(): void {
   })
   activeWorkers.clear()
   loadPromise = null
+  waiting.forEach((stop) => stop())
 }
 
 /**

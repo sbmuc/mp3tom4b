@@ -295,6 +295,17 @@ describe('extractMetadata — an MP3 without a length header', () => {
     expect(result.sourceBitrateKbps).toBe(108)
   })
 
+  it('says an MP3 has no sound, and doesn’t pass on what its header promises', async () => {
+    parseBlobMock.mockResolvedValue({ common: { title: 'The End' }, format: { ...estimate, duration: 236, bitrate: 128000 } } as never)
+    const empty = new File([concat([xingFrame('Info', { frames: 9040, bytes: 3_770_000 })])], 'end.mp3')
+    const result = await extractMetadata(empty)
+    expect(result.noSound).toBe(true)
+    expect(result.durationMs).toBeUndefined()
+    expect(result.sourceBitrateKbps).toBeUndefined()
+    expect(result.chapterTitle).toBe('The End')
+    expect((await extractMetadata(new File([body()], 'book.mp3'))).noSound).toBe(false)
+  })
+
   it('doesn’t count anything but MP3', async () => {
     parseBlobMock.mockResolvedValue({ common: {}, format: { ...estimate, codec: 'AAC' } } as never)
     const result = await extractMetadata(new File([body()], 'book.m4a'))

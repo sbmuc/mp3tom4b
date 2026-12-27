@@ -7,15 +7,27 @@
  * opens with silence that can be several times too long (Dec 2026: a
  * 10-minute file showed as 27 minutes, and the finished card then called it
  * damaged), and its bitrate far too low. Such files are counted frame by
- * frame. Every other file returns null, so the caller keeps what its header
- * or container says.
+ * frame. So is one without sound: its header can promise any length. Every
+ * other file returns null, so the caller keeps what its header or container
+ * says.
  */
 
 export interface Mp3Length {
+  /** 0 when there is no sound in the file (see NO_SOUND). */
   durationMs: number
   /** The audio's average bitrate: its frames' bytes over its length. */
   bitrateKbps: number
 }
+
+/**
+ * An MP3 with nothing, or a single frame, after its length header: the empty
+ * end piece a splitter leaves, or a download that broke off right away. ffmpeg
+ * wants two frames in a row and refuses the whole file without them. The
+ * length was taken from the header, so such a file was let in, and as the
+ * shortest it came last: in Dec 2026 a book of 231 files most likely stopped
+ * on one three times, after 13 to 24 minutes.
+ */
+const NO_SOUND: Mp3Length = { durationMs: 0, bitrateKbps: 0 }
 
 interface Frame {
   version: 1 | 2 | 2.5
@@ -76,26 +88,32 @@ const ascii = (b: Uint8Array, at: number, n: number) =>
 const u32 = (b: Uint8Array, at: number) =>
   at + 4 <= b.length ? ((b[at] << 24) | (b[at + 1] << 16) | (b[at + 2] << 8) | b[at + 3]) >>> 0 : 0
 
+/** Where the frame at `at` holds a Xing/Info or VBRI header, or null. Such a frame has no sound in it. */
+function lengthTag(b: Uint8Array, at: number, f: Frame): { kind: 'xing' | 'vbri'; at: number } | null {
+  const side = f.version === 1 ? (f.mono ? 17 : 32) : f.mono ? 9 : 17
+  for (const p of f.crc ? [at + 6 + side, at + 4 + side] : [at + 4 + side]) {
+    const tag = ascii(b, p, 4)
+    if (tag === 'Xing' || tag === 'Info') return { kind: 'xing', at: p }
+  }
+  return ascii(b, at + 36, 4) === 'VBRI' ? { kind: 'vbri', at: at + 36 } : null
+}
+
 /**
  * The frame count, and the byte count when there is one, from a Xing/Info or
  * VBRI header in the frame at `at`. Null when the frame has none, or one
  * without a frame count.
  */
 export function lengthHeader(b: Uint8Array, at: number, f: Frame): { frames: number; bytes: number | null } | null {
-  const side = f.version === 1 ? (f.mono ? 17 : 32) : f.mono ? 9 : 17
-  for (const p of f.crc ? [at + 6 + side, at + 4 + side] : [at + 4 + side]) {
-    const tag = ascii(b, p, 4)
-    if (tag !== 'Xing' && tag !== 'Info') continue
-    const flags = u32(b, p + 4)
-    if (!(flags & 1)) return null
-    const frames = u32(b, p + 8)
-    return frames > 0 ? { frames, bytes: flags & 2 ? u32(b, p + 12) : null } : null
+  const tag = lengthTag(b, at, f)
+  if (!tag) return null
+  if (tag.kind === 'vbri') {
+    const frames = u32(b, tag.at + 14)
+    return frames > 0 ? { frames, bytes: u32(b, tag.at + 10) || null } : null
   }
-  if (ascii(b, at + 36, 4) === 'VBRI') {
-    const frames = u32(b, at + 50)
-    return frames > 0 ? { frames, bytes: u32(b, at + 46) || null } : null
-  }
-  return null
+  const flags = u32(b, tag.at + 4)
+  if (!(flags & 1)) return null
+  const frames = u32(b, tag.at + 8)
+  return frames > 0 ? { frames, bytes: flags & 2 ? u32(b, tag.at + 12) : null } : null
 }
 
 /** The size of an ID3v2 tag at `at` (header, body and footer), or 0. */
@@ -115,14 +133,34 @@ function confirmedFrame(b: Uint8Array, at: number, end: number): Frame | null {
   return g && sameStream(f, g) ? f : null
 }
 
+/** Whether two frames follow each other somewhere in `b`, from `from` on. */
+function twoFramesIn(b: Uint8Array, from: number): boolean {
+  for (let i = b.indexOf(0xff, from); i >= 0; i = b.indexOf(0xff, i + 1)) {
+    const f = parseFrame(b, i)
+    const next = f && parseFrame(b, i + f.length)
+    if (next && sameStream(f, next)) return true
+  }
+  return false
+}
+
 const readBytes = async (blob: Blob, from: number, to: number) =>
   new Uint8Array(await blob.slice(from, Math.min(to, blob.size)).arrayBuffer())
 
+/** The same for the rest of the file: only read when its first part has no two frames in a row. */
+async function twoFramesAfter(blob: Blob, from: number, end: number): Promise<boolean> {
+  for (let pos = from; pos < end; pos += CHUNK) {
+    // A little of the next part too, for two frames across the edge.
+    if (twoFramesIn(await readBytes(blob, pos, Math.min(end, pos + CHUNK + MAX_FRAME + 4)), 0)) return true
+  }
+  return false
+}
+
 /**
  * The exact length and average bitrate of an MP3 that has no usable length
- * header (or one that counts less than the file holds), by counting its frames. Null
- * for an MP3 whose header says its length, and for anything that isn't an
- * MP3 or can't be read.
+ * header (or one that counts less than the file holds), by counting its frames.
+ * A length of 0 for an MP3 without sound, whatever its header says. Null for
+ * an MP3 whose header says its length, and for anything that isn't an MP3 or
+ * can't be read.
  */
 export async function countedMp3Length(blob: Blob): Promise<Mp3Length | null> {
   try {
@@ -141,15 +179,26 @@ export async function countedMp3Length(blob: Blob): Promise<Mp3Length | null> {
     const head = await readBytes(blob, start, start + FIRST_FRAME_SEARCH + 8192)
     let firstAt = -1
     let first: Frame | null = null
+    let tagged = false
     for (let i = 0; i < Math.min(head.length, FIRST_FRAME_SEARCH); i++) {
-      const f = confirmedFrame(head, i, end - start)
-      if (f) {
+      const f = parseFrame(head, i)
+      if (!f) continue
+      // A length header can't be there by chance, so it needs no next frame.
+      tagged = lengthTag(head, i, f) !== null
+      if (tagged || confirmedFrame(head, i, end - start)) {
         firstAt = i
         first = f
         break
       }
     }
     if (!first) return null
+
+    // Nearly always settled by what was read already: the frames start here.
+    const soundFrom = firstAt + (tagged ? first.length : 0)
+    if (!twoFramesIn(head, soundFrom)) {
+      const rest = start + Math.max(soundFrom, head.length - MAX_FRAME - 4)
+      if (!(await twoFramesAfter(blob, rest, end))) return NO_SOUND
+    }
 
     const header = lengthHeader(head, firstAt, first)
     const audioBytes = end - start - firstAt

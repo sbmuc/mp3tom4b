@@ -116,6 +116,35 @@ describe('keeping the last M4B for a quick update', () => {
   })
 })
 
+describe('cancelling a conversion', () => {
+  it('tells the run that was started, wherever Cancel was clicked, and no later one', () => {
+    // The Convert button used to keep this itself, and is gone once another
+    // page is opened: Cancel after coming back ended in "Conversion failed".
+    const first = store().startConversion()
+    expect(first.aborted).toBe(false)
+    store().setProgress({ status: 'encoding', percent: 40, label: 'Encoding files…' })
+    store().cancelConversion()
+    expect(first.aborted).toBe(true)
+    expect(store().progress).toEqual({ status: 'idle', percent: 0, label: '' })
+
+    const second = store().startConversion()
+    expect(second.aborted).toBe(false)
+    expect(first.aborted).toBe(true)
+  })
+})
+
+describe('the suggested bitrate', () => {
+  beforeEach(() => store().reset())
+
+  it("doesn't count a file that can't be used", () => {
+    const audio = (id: string, more: Partial<import('@/types').AudioFile>) =>
+      ({ id, file: new File([new Uint8Array([1])], id), chapterTitle: id, originalChapterTitle: id, duration: 10, ...more }) as import('@/types').AudioFile
+    store().addFiles([audio('a.mp3', { sourceBitrateKbps: 32 }), audio('b.mp3', { duration: null, unreadable: true, noSound: true })])
+    store().applySmartBitrate()
+    expect(store().bitrate).toBe(32)
+  })
+})
+
 describe('an M4B that lacks a change made while it was being made', () => {
   const blob = () => new Blob([new Uint8Array([1])])
   beforeEach(() => store().reset())

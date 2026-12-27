@@ -33,6 +33,63 @@ describe('parseFrame', () => {
   })
 })
 
+describe('an MP3 without sound', () => {
+  // The least ffmpeg takes for an MP3 is two frames in a row after the length
+  // header (tests/integration/noSound.test.ts holds this against ffmpeg).
+  const NONE = { durationMs: 0, bitrateKbps: 0 }
+  const header = xingFrame('Info', { frames: 9040, bytes: 3_770_000 }) // promises 236 seconds
+  const count = (parts: Uint8Array[]) => countedMp3Length(blob(parts))
+
+  it('counts 0, whatever its header promises', async () => {
+    expect(await count([header])).toEqual(NONE)
+    expect(await count([header, frame(HIGH)])).toEqual(NONE)
+    expect(await count([xingFrame('Xing', { frames: 0, bytes: 417 })])).toEqual(NONE)
+    expect(await count([xingFrame('Info', {})])).toEqual(NONE)
+    expect(await count([vbriFrame(9040, 3_770_000), frame(HIGH)])).toEqual(NONE)
+  })
+
+  it('also between tags, and without a header', async () => {
+    expect(await count([id3v2(300_000), header, id3v1()])).toEqual(NONE)
+    expect(await count([id3v2(500), header, frame(HIGH), id3v1()])).toEqual(NONE)
+    expect(await count([frame(HIGH), id3v1()])).toEqual(NONE)
+  })
+
+  it('also when something else follows the header, however long', async () => {
+    expect(await count([header, new Uint8Array(50_000)])).toEqual(NONE)
+    expect(await count([header, new Uint8Array(5_000_000)])).toEqual(NONE)
+    // A sync here and there, with no frame where the next should be.
+    const strays = new Uint8Array(200_000)
+    for (let i = 0; i < strays.length; i += 1000) strays.set([0xff, 0xfb, 0x90, 0x00], i)
+    expect(await count([header, strays])).toEqual(NONE)
+  })
+
+  it('has sound from two frames in a row, even when the second is cut off', async () => {
+    // Null: the header's length stands, so the converter can say part is missing.
+    expect(await count([header, ...frames(2, HIGH)])).toBeNull()
+    expect(await count([header, frame(HIGH), frame(HIGH).subarray(0, 4)])).toBeNull()
+  })
+
+  it('looks through the whole file before it says there is none', async () => {
+    expect(await count([header, new Uint8Array(100_000), ...frames(50, HIGH)])).toBeNull()
+    // Two frames across the edge of the 4 MB reads.
+    for (const zeros of [4_194_304, 4_194_304 + 70_000, 4_194_304 + 72_000]) {
+      expect(await count([header, new Uint8Array(zeros), ...frames(2, HIGH)]), `${zeros} zeros`).toBeNull()
+    }
+    // Sound in another format than the header's frame.
+    expect(await count([header, ...frames(50, { bitrateIndex: 4, version: 2, mono: true })])).toBeNull()
+  })
+
+  it('reads little of a file that has sound', async () => {
+    const right = xingFrame('Info', { frames: 12_000, bytes: 417 + 12_000 * frameLength(HIGH) })
+    const big = blob([id3v2(1000), right, ...frames(12_000, HIGH)])
+    let read = 0
+    const slice = big.slice.bind(big)
+    big.slice = (from = 0, to = big.size) => ((read += to - from), slice(from, to))
+    expect(await countedMp3Length(big)).toBeNull()
+    expect(read).toBeLessThan(80_000)
+  })
+})
+
 describe('countedMp3Length', () => {
   it('counts a VBR file with no length header, whose first frames make it look far longer', async () => {
     const r = await countedMp3Length(blob(vbrBody()))

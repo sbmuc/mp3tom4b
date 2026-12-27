@@ -258,10 +258,12 @@ export default function DropZone() {
 
           // Tags don't always carry a duration, so fall back to the browser's own
           // decoder (fast, no ffmpeg). A file neither can read is broken and would
-          // only fail mid-conversion — flag it now instead.
+          // only fail mid-conversion — flag it now instead. So would an MP3
+          // without sound, and there the browser can't be asked: Safari believes
+          // the length in its header.
           const durationsMs = await Promise.all(
             valid.map(async (f, i) =>
-              extractions[i].durationMs ?? (await probeDurationViaAudioElement(f)),
+              extractions[i].noSound ? null : (extractions[i].durationMs ?? (await probeDurationViaAudioElement(f))),
             ),
           )
 
@@ -290,6 +292,7 @@ export default function DropZone() {
           }
 
           const unreadableNames: string[] = []
+          const noSoundNames: string[] = []
 
           for (let i = 0; i < valid.length; i++) {
             const file = valid[i]
@@ -324,8 +327,9 @@ export default function DropZone() {
               sourceChannels: extracted.sourceChannels,
               sourceCodec: extracted.sourceCodec,
               unreadable: durationMs == null,
+              noSound: extracted.noSound,
             }
-            if (durationMs == null) unreadableNames.push(file.name)
+            if (durationMs == null) (extracted.noSound ? noSoundNames : unreadableNames).push(file.name)
             newFiles.push(newFile)
             pool.push({ id: newFile.id, name: file.name, size: file.size, durationMs: candidate.durationMs })
             if (!firstAcceptedExtraction) {
@@ -366,9 +370,14 @@ export default function DropZone() {
             void getFFmpeg().catch(() => {})
           }
 
-          if (unreadableNames.length > 0) {
+          for (const [what, names] of [
+            ['Could not read', unreadableNames],
+            ['There is no sound in', noSoundNames],
+          ] as const) {
+            if (names.length === 0) continue
+            const one = names.length === 1
             addNotice(
-              `Could not read ${unreadableNames.length} file${unreadableNames.length === 1 ? '' : 's'}: ${formatNameList(unreadableNames)}. ${unreadableNames.length === 1 ? 'It is' : 'They are'} marked in the list — remove ${unreadableNames.length === 1 ? 'it' : 'them'} to convert.`,
+              `${what} ${names.length} file${one ? '' : 's'}: ${formatNameList(names)}. ${one ? 'It is' : 'They are'} marked in the list — remove ${one ? 'it' : 'them'} to convert.`,
               true,
             )
           }

@@ -79,17 +79,19 @@ export function isDrmFile(name: string): boolean {
  * File is only a reference to the file on disk: once that file is changed,
  * moved or deleted, every read fails (Chrome: NotReadableError or
  * NotFoundError; Safari: NotFoundError, even for a file only saved again), and
- * keeps failing when the file is back. One byte of each tells. Chrome notices
- * a moved or deleted file only once it has been read before, which the drop
- * zone always does. In Dec 2026 a visitor added a moved book again without
- * removing the old row, and the next run failed on it after 12 minutes.
+ * keeps failing when the file is back. One byte of each tells: the last one,
+ * since Firefox reads a file that got shorter without an error, as far as it
+ * goes. Chrome notices a moved or deleted file only once it has been read
+ * before, which the drop zone always does. In Dec 2026 a visitor added a moved
+ * book again without removing the old row, and the next run failed on it after
+ * 12 minutes.
  */
 export async function unreadableNow(files: readonly { id: string; file: File }[]): Promise<string[]> {
   const readable = await Promise.all(
     files.map(async ({ file }) => {
       try {
-        await file.slice(0, 1).arrayBuffer()
-        return true
+        const last = Math.max(0, file.size - 1)
+        return (await file.slice(last, file.size).arrayBuffer()).byteLength === file.size - last
       } catch {
         return false
       }

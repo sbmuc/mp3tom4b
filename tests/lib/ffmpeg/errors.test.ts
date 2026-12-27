@@ -221,6 +221,44 @@ describe('a Blob the browser can no longer read', () => {
     expect(failureReason(joining)).toBe('browser_storage')
     expect(humanizeFfmpegError(joining)).toBe(TOO_BIG_FOR_BROWSER)
   })
+
+  // Firefox 157's own words, from its worker: the error turned into text.
+  const firefox = (what: string, code: string, name: string) =>
+    `[Exception... "${what}"  nsresult: "${code} (${name})"  location: "JS frame :: blob:https://www.mp3tom4b.com/c158b160-9384-4211-8cfd-a5af14c9f601 :: read :: line 8"  data: no]`
+  const shorter = firefox('Failure', '0x80004005', 'NS_ERROR_FAILURE')
+  const deleted = firefox('File error: Not found', '0x80520012', 'NS_ERROR_FILE_NOT_FOUND')
+
+  it("Firefox's errors for a file that got shorter, or is gone", () => {
+    // Seen twice in the editor (Nov and Dec 2026), counted as "other"; the page
+    // showed the text above.
+    for (const [text, errorClass] of [[shorter, 'NS_ERROR_FAILURE'], [deleted, 'NS_ERROR_FILE_NOT_FOUND']]) {
+      const editing = noteFailureStep(text, 'copying')
+      expect(humanizeFfmpegError(editing)).toBe(SOURCE_CHANGED.replace(/^the/, 'The'))
+      expect(failureReason(editing)).toBe('source_moved')
+      expect(failureDetails(editing)).toEqual({ errorClass, step: 'copying' })
+
+      const converting = new Error(`encoding chapter 3/10: ${text}`)
+      expect(humanizeFfmpegError(converting)).toBe(`Encoding chapter 3/10: ${SOURCE_CHANGED}`)
+      expect(failureReason(converting)).toBe('source_moved')
+      expect(failureDetails(converting)).toEqual({ errorClass, step: 'encoding' })
+
+      // The encoded parts are the browser's own: then it's the size.
+      expect(failureReason(noteFailureStep(text, 'joining'))).toBe('browser_storage')
+    }
+  })
+
+  it("Firefox's error outside a worker, which doesn't name the file", () => {
+    const err = new DOMException('The operation was aborted. ', 'AbortError')
+    expect(humanizeFfmpegError(err)).toBe(SOURCE_CHANGED.replace(/^the/, 'The'))
+    expect(failureReason(err)).toBe('source_moved')
+    expect(failureDetails(err)).toEqual({ errorClass: 'AbortError' })
+  })
+
+  it("Firefox running out of memory is still that", () => {
+    const text = firefox('Out of Memory', '0x8007000e', 'NS_ERROR_OUT_OF_MEMORY')
+    expect(humanizeFfmpegError(text)).toBe(OUT_OF_MEMORY)
+    expect(failureReason(text)).toBe('out_of_memory')
+  })
 })
 
 describe('every browser engine, in its own words', () => {
@@ -289,6 +327,7 @@ describe('the error class, from a fixed list', () => {
     // A chapter called "Secret: the end" must not become a class.
     expect(failureDetails(new Error('encoding chapter 1/3: Secret: the end'))).toEqual({ step: 'encoding' })
     expect(failureDetails('Anna Writer: something broke')).toEqual({})
+    expect(failureDetails('[Exception... "x"  nsresult: "0x1 (NS_ERROR_SOMETHING_ELSE)"  location: "y"  data: no]')).toEqual({})
   })
 })
 

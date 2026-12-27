@@ -6,6 +6,7 @@
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
+import { parseFrame } from '../src/lib/audio/mp3Length'
 import { NodeFFmpeg } from '../tests/integration/nodeFFmpeg'
 
 export const FIXTURE_DIR = path.join(os.tmpdir(), 'mp3tom4b-e2e')
@@ -125,6 +126,15 @@ export async function makeFixtures(): Promise<void> {
 
   // Not audio at all, but named like it: the converter can't read it.
   writeFileSync(fixture('broken.mp3'), Buffer.from('this is not an mp3 file '.repeat(200)))
+
+  // An MP3 cut off right after the header that says how long it is, as a
+  // splitter can leave at the end of a book: a length, but no sound.
+  {
+    const whole = readFileSync(fixture('numbered-2.mp3'))
+    let at = whole.indexOf('Info')
+    while (!parseFrame(whole, at)) at--
+    writeFileSync(fixture('no-sound.mp3'), whole.subarray(0, at + parseFrame(whole, at)!.length))
+  }
 
   // A cue sheet for pauses.mp3 as a ripper would write it: Windows line ends,
   // named after a WAV, chapters at the middle of each pause (16.25 s, 33.75 s).

@@ -70,6 +70,17 @@ export interface ConvertOptions {
   /** What a file with chapters inside becomes. */
   chapterMode?: ChapterMode
   onProgress?: (p: ConversionProgress) => void
+  /** Aborted by Cancel, which also stops the engine (see endIfCancelled). */
+  signal?: AbortSignal
+}
+
+/**
+ * Ends a cancelled run. Stopping the engine does that for most steps, but a
+ * pause scan, for one, may fail: the whole conversion went on after it, out of
+ * sight, and its end broke the run started since ("Conversion failed").
+ */
+function endIfCancelled(signal: AbortSignal | undefined): void {
+  if (signal?.aborted) throw new Error('The conversion was cancelled.')
 }
 
 const inputName = (i: number, ext: string) => `input_${i}.${ext}`
@@ -119,6 +130,7 @@ async function planCuts(
   durationsSec: number[],
   workers: number,
   emit: (p: ConversionProgress) => void,
+  signal: AbortSignal | undefined,
 ): Promise<number[][]> {
   const pieces = piecesPerFile(durationsSec, workers)
   const cuts: number[][] = files.map(() => [])
@@ -149,6 +161,7 @@ async function planCuts(
         await unmount(ffmpeg, SCAN_DIR)
       }
     })
+    endIfCancelled(signal)
     cuts[i] = pickCuts(durationsSec[i], pieces[i], parseSilences(lines))
   }
   return cuts
@@ -365,7 +378,7 @@ async function mountParts(parts: Blob[]): Promise<void> {
  * All processing happens in-browser via ffmpeg.wasm.
  */
 export async function convertToM4B(opts: ConvertOptions): Promise<ConvertResult> {
-  const { files, metadata, coverFile, bitrate, mono = false, chapterMode = 'keep', onProgress } = opts
+  const { files, metadata, coverFile, bitrate, mono = false, chapterMode = 'keep', onProgress, signal } = opts
   if (files.length === 0) throw new Error('No input files provided.')
 
   const emit = (p: ConversionProgress) => onProgress?.(p)
@@ -424,8 +437,9 @@ export async function convertToM4B(opts: ConvertOptions): Promise<ConvertResult>
     }
     const copied = partSec != null
     if (!partSec) {
+      endIfCancelled(signal)
       const workers = workerCount()
-      const cuts = await planCuts(files, durationsMs.map((ms) => ms / 1000), workers, emit)
+      const cuts = await planCuts(files, durationsMs.map((ms) => ms / 1000), workers, emit, signal)
       const jobs = buildJobs(encodeWeights(durationsMs.map((ms) => ms / 1000)), cuts)
       emit({ status: 'encoding', percent: 10, label: 'Encoding files…' })
       const encoded = await encodeJobsParallel(files, jobs, workers, bitrate, pickEncodeTarget(files, mono), mono, emit)
