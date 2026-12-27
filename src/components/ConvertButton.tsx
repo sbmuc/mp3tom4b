@@ -44,6 +44,7 @@ export default function ConvertButton() {
   const progress = useConversionStore((s) => s.progress)
   const setProgress = useConversionStore((s) => s.setProgress)
   const setOutputBlob = useConversionStore((s) => s.setOutputBlob)
+  const startConversion = useConversionStore((s) => s.startConversion)
   const cancelConversion = useConversionStore((s) => s.cancelConversion)
   const setSubmitAttempted = useConversionStore((s) => s.setSubmitAttempted)
   const lastBuild = useConversionStore((s) => s.lastBuild)
@@ -52,9 +53,6 @@ export default function ConvertButton() {
   const setKeptKbps = useConversionStore((s) => s.setKeptKbps)
   const markChangedOnDisk = useConversionStore((s) => s.markChangedOnDisk)
 
-  // Tracks whether the current conversion was explicitly cancelled so we can
-  // suppress the error state that bubbles up after workers are terminated.
-  const cancelledRef = useRef(false)
   // Set while the files are checked before a run, so a second click can't start another.
   const startingRef = useRef(false)
 
@@ -92,7 +90,7 @@ export default function ConvertButton() {
   const missing: string[] = []
   if (!filesOk) missing.push('add at least one audio file')
   if (!readableOk) {
-    missing.push(`remove ${unreadableCount} file${unreadableCount === 1 ? '' : 's'} that could not be read`)
+    missing.push(`remove ${unreadableCount} file${unreadableCount === 1 ? '' : 's'} that can't be used`)
   }
   if (!titleOk) missing.push('enter a title')
   if (!authorOk) missing.push('enter an author')
@@ -112,9 +110,9 @@ export default function ConvertButton() {
    * Put the current chapters, tags and cover on the last M4B: a remux with the
    * audio copied, as the editor does, so it takes a moment instead of a
    * whole encode. The files, and the chapters inside them, stay where they
-   * are in it.
+   * are in it. `run` is this run's signal, as in handleClick.
    */
-  const updateLastBuild = async (build: LastBuild) => {
+  const updateLastBuild = async (build: LastBuild, run: AbortSignal) => {
     const startedAt = Date.now()
     try {
       const blob = await editM4B({
@@ -124,17 +122,18 @@ export default function ConvertButton() {
         cover: coverFile === build.cover ? { mode: 'keep' } : coverFile ? { mode: 'replace', file: coverFile } : { mode: 'remove' },
         durationMs: build.durationMs,
         onProgress: (p) => {
-          if (cancelledRef.current) return
+          if (run.aborted) return
           setProgress(p.status === 'muxing' ? { ...p, label: 'Updating chapters, tags and cover (no re-encoding)…' } : p)
         },
       })
+      if (run.aborted) return
       finish({ ...build, blob, cover: coverFile })
       trackEvent('conversion_updated', {
         fileCount: files.length,
         elapsedSec: Math.round((Date.now() - startedAt) / 1000),
       })
     } catch (err) {
-      if (!cancelledRef.current) {
+      if (!run.aborted) {
         trackFailure('convert', err, { quickUpdate: true, elapsedSec: Math.round((Date.now() - startedAt) / 1000) })
         resetFFmpegAfterFailure()
         // The next try converts from scratch. Kept, the button stayed "Update
@@ -182,11 +181,13 @@ export default function ConvertButton() {
       }
     }
 
-    cancelledRef.current = false
+    // Tells the end of a cancelled run from a failure, also when another page
+    // was opened meanwhile, and whatever was started since.
+    const run = startConversion()
     setOutputBlob(null)
     startRun()
     if (canUpdate && lastBuild) {
-      await updateLastBuild(lastBuild)
+      await updateLastBuild(lastBuild, run)
       return
     }
     // Let go of the previous M4B before encoding: a big book shouldn't be
@@ -216,9 +217,11 @@ export default function ConvertButton() {
         onProgress: (p) => {
           // Drop progress events that arrive after a cancel — the store already
           // reset to idle and we don't want an error flash from the dying workers.
-          if (!cancelledRef.current) setProgress(p)
+          if (!run.aborted) setProgress(p)
         },
+        signal: run,
       })
+      if (run.aborted) return
       const blob = result.blob
       setShortChapters(result.shortChapters)
       setKeptKbps(result.copied ? keptKbps(files) : null)
@@ -246,18 +249,13 @@ export default function ConvertButton() {
     } catch (err) {
       // Errors are surfaced via the onProgress 'error' event above.
       // User input is preserved for retry.
-      if (!cancelledRef.current) {
+      if (!run.aborted) {
         trackFailure('convert', err, { ...shape, elapsedSec: Math.round((Date.now() - startedAt) / 1000) })
         resetFFmpegAfterFailure()
         // Show which file it was, next to the message that says to add it again.
         if (failureReason(err) === 'source_moved') await flagChangedFiles()
       }
     }
-  }
-
-  const handleCancel = () => {
-    cancelledRef.current = true
-    cancelConversion()
   }
 
   return (
@@ -289,7 +287,7 @@ export default function ConvertButton() {
           {isRunning && (
             <button
               type="button"
-              onClick={handleCancel}
+              onClick={cancelConversion}
               className="inline-flex items-center gap-1.5 rounded-md border border-zinc-300 bg-white px-3 py-2.5 text-sm font-medium text-zinc-700 shadow-sm transition-colors hover:bg-zinc-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-zinc-400 dark:border-zinc-600 dark:bg-zinc-800 dark:text-zinc-300 dark:hover:bg-zinc-700"
             >
               <X size={14} aria-hidden="true" />

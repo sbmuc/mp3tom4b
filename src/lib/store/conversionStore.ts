@@ -59,6 +59,11 @@ export interface LastBuild {
 let duplicateTimeout: ReturnType<typeof setTimeout> | null = null
 let flashTimeout: ReturnType<typeof setTimeout> | null = null
 
+// The conversion in progress. Kept here, not in the Convert button: that is gone
+// once another page is opened, while the conversion goes on. The new button on
+// the way back didn't know it, so Cancel there ended in "Conversion failed".
+let currentRun: AbortController | null = null
+
 type MetadataField = keyof ConversionMetadata
 type TouchedMap = Partial<Record<MetadataField, true>>
 type VerifiedMap = Partial<Record<MetadataField, MetadataSource>>
@@ -149,6 +154,8 @@ export interface ConversionStore {
   /** The last M4B's bitrate when its AAC files were joined as they are, else null. */
   keptKbps: number | null
   setKeptKbps: (kbps: number | null) => void
+  /** Call it as a conversion starts: the signal says when that one, and no later one, was cancelled. */
+  startConversion: () => AbortSignal
   /** Cancel a running conversion. Files and metadata are preserved for retry. */
   cancelConversion: () => void
 
@@ -318,7 +325,9 @@ export const useConversionStore = create<ConversionStore>((set) => ({
   applySmartBitrate: () =>
     set((state) => {
       if (state.bitrateUserTouched) return {}
-      const next = suggestBitrate({ files: state.files, genre: state.metadata.genre })
+      // Files that can't be used have to go before converting: they don't count.
+      const files = state.files.filter((f) => !f.unreadable)
+      const next = suggestBitrate({ files, genre: state.metadata.genre })
       if (next === state.bitrate) return {}
       return { bitrate: next, outputBlob: null, lastBuild: null }
     }),
@@ -340,7 +349,13 @@ export const useConversionStore = create<ConversionStore>((set) => ({
   keptKbps: null,
   setKeptKbps: (kbps) => set({ keptKbps: kbps }),
 
+  startConversion: () => {
+    currentRun = new AbortController()
+    return currentRun.signal
+  },
   cancelConversion: () => {
+    // First, so the run knows why its engine stops.
+    currentRun?.abort()
     terminateFFmpeg()
     set({
       progress: { status: 'idle', percent: 0, label: '' },

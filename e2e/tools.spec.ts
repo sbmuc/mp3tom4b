@@ -54,28 +54,40 @@ function expectNear(marks: Array<{ startMs: number }>, startsMs: number[]) {
 /**
  * Holds the tools' ffmpeg for a while: nothing the page sends to a worker
  * arrives until the test lets it go on, so a run stands still on any machine.
+ * `holdEncode` does so from the first encode on.
  */
 async function ffmpegOnHold(page: Page) {
   await page.addInitScript(() => {
-    const held = { on: false, messages: [] as Array<() => void> }
+    const held = { on: false, atEncode: false, messages: [] as Array<() => void> }
     Object.assign(window, { heldFfmpeg: held })
     const post = Worker.prototype.postMessage
     Worker.prototype.postMessage = function (this: Worker, ...args: unknown[]) {
+      const command = (args[0] as { data?: { args?: string[] } } | undefined)?.data?.args
+      if (held.atEncode && command?.includes('aac')) held.on = true
       const send = () => void Reflect.apply(post, this, args)
       if (held.on) held.messages.push(send)
       else send()
     } as typeof post
   })
-  type Held = { heldFfmpeg: { on: boolean; messages: Array<() => void> } }
+  type Held = { heldFfmpeg: { on: boolean; atEncode: boolean; messages: Array<() => void> } }
   return {
     hold: () => page.evaluate(() => void ((window as unknown as Held).heldFfmpeg.on = true)),
+    holdEncode: () => page.evaluate(() => void ((window as unknown as Held).heldFfmpeg.atEncode = true)),
+    holding: () => page.evaluate(() => (window as unknown as Held).heldFfmpeg.messages.length > 0),
     goOn: () =>
       page.evaluate(() => {
         const { heldFfmpeg } = window as unknown as Held
         heldFfmpeg.on = false
+        heldFfmpeg.atEncode = false
         heldFfmpeg.messages.splice(0).forEach((send) => send())
       }),
   }
+}
+
+/** Wait for a cancelled run to end: in an error, since its engine is stopped, that only the console gets. */
+async function runEnded(consoleErrors: string[]) {
+  await expect.poll(() => consoleErrors.length).toBe(1)
+  expect(consoleErrors.splice(0)).toEqual([expect.stringMatching(/^mp3tom4b \w+ failed: /)])
 }
 
 /**
@@ -260,6 +272,84 @@ test('converter: Convert with an unreadable file goes to that file', async ({ pa
   await expect(remove).toBeFocused()
   await expect(remove).toBeInViewport()
 })
+
+test('converter: an MP3 without sound is marked when it is added, not at the end of the run', async ({ page }) => {
+  // Its header still says how long it should be, so it was let in, and
+  // ffmpeg refuses it. The shortest files come last: a visitor's book of 231
+  // files stopped after 13 to 24 minutes, three times (Dec 2026).
+  await page.goto('/')
+  await page
+    .getByLabel('Choose audio files and a cover image')
+    .setInputFiles([fixture('chapter-1.mp3'), fixture('chapter-2.mp3'), fixture('no-sound.mp3')])
+  await expect(page.getByText('There is no sound in 1 file: no-sound.mp3. It is marked in the list — remove it to convert.')).toBeVisible()
+  const row = page.locator('[data-unreadable]')
+  await expect(row).toHaveCount(1)
+  await expect(row).toContainText('No sound in this file — remove it to convert')
+  await expect(page.getByText("To enable: remove 1 file that can't be used.")).toBeVisible()
+  // Without that row the rest converts.
+  await row.locator('[data-remove-file]').click()
+  await page.getByRole('button', { name: 'Convert to M4B' }).click()
+  await expect(page.getByText('Your audiobook is ready')).toBeVisible()
+})
+
+test('converter: Cancel after a look at another page is a cancel, not a failure', async ({ page, consoleErrors }) => {
+  // The conversion goes on while another page is open, but the button that
+  // started it is gone: Cancel on the way back said "Conversion failed."
+  const ffmpeg = await ffmpegOnHold(page)
+  await page.goto('/')
+  await page.getByLabel('Choose audio files and a cover image').setInputFiles([fixture('chapter-1.mp3'), fixture('chapter-2.mp3')])
+  await expect(page.getByText(/^2 files ·/)).toBeVisible()
+  await ffmpeg.holdEncode()
+  await page.getByRole('button', { name: 'Convert to M4B' }).click()
+  await expect.poll(ffmpeg.holding).toBe(true)
+
+  await page.getByRole('link', { name: 'FAQ', exact: true }).click()
+  await expect(page).toHaveURL(/\/faq$/)
+  await page.locator('header').locator('a[href="/"]').first().click()
+  await expect(page.getByRole('button', { name: 'Converting…' })).toBeVisible()
+  await page.getByRole('button', { name: 'Cancel' }).click()
+
+  await runEnded(consoleErrors)
+  const convert = page.getByRole('button', { name: 'Convert to M4B' })
+  await expect(convert).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Cancel' })).toHaveCount(0)
+  await expect(page.getByText('Conversion failed.')).toHaveCount(0)
+
+  // Everything is still there, and it converts when asked again.
+  await ffmpeg.goOn()
+  await convert.click()
+  await expect(page.getByText('Your audiobook is ready')).toBeVisible()
+  await expect(page.getByText('Conversion failed.')).toHaveCount(0)
+})
+
+// It went on after Cancel, once the engine was in: Add chapters' M4B turned up
+// after all, and a conversion started since ended in "Conversion failed."
+for (const { tool, path, input, files, start, ready } of [
+  { tool: 'converter', path: '/', input: 'Choose audio files and a cover image', files: ['chapter-1.mp3', 'chapter-2.mp3'], start: 'Convert to M4B', ready: 'Your audiobook is ready' },
+  { tool: 'add chapters', path: '/add-chapters-to-mp3', input: 'Choose an audio file to add chapters to', files: ['book.m4b'], start: 'Create chaptered M4B', ready: 'Your chaptered audiobook is ready' },
+]) {
+  test(`${tool}: cancelled while the engine downloads, it ends there, and the next run works`, async ({ page, consoleErrors }) => {
+    let arrive = () => {}
+    const arrived = new Promise<void>((resolve) => (arrive = resolve))
+    await page.route('**/ffmpeg-core.wasm', async (route) => {
+      await arrived
+      await route.continue()
+    })
+    await page.goto(path)
+    await page.getByLabel(input).setInputFiles(files.map(fixture))
+    const begin = page.getByRole('button', { name: start })
+    await expect(begin).toBeEnabled()
+    await begin.click()
+    await expect(page.getByText(/^Downloading converter/)).toBeVisible()
+    await page.getByRole('button', { name: 'Cancel' }).click()
+    await runEnded(consoleErrors)
+
+    await begin.click()
+    await expect(page.getByRole('button', { name: 'Cancel' })).toBeVisible()
+    arrive()
+    await expect(page.getByText(ready).or(page.getByText(/ failed\.$/))).toHaveText(ready)
+  })
+}
 
 test.describe('on a phone', () => {
   test.use({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true })
@@ -521,6 +611,13 @@ test('add chapters: an empty file is refused when it is added, not at Create', a
   await expect(page.getByRole('alert').filter({ hasText: refused })).toBeVisible()
   await expect(page.getByText('pauses.mp3', { exact: true })).toBeVisible()
   await expect(page.getByRole('button', { name: 'Create chaptered M4B' })).toBeVisible()
+})
+
+test('add chapters: an MP3 without sound is refused, whatever length its header says', async ({ page }) => {
+  await page.goto('/add-chapters-to-mp3')
+  await page.getByLabel('Choose an audio file to add chapters to').setInputFiles(fixture('no-sound.mp3'))
+  await expect(page.getByRole('alert').filter({ hasText: 'Could not read that file. It may be incomplete' })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Create chaptered M4B' })).toHaveCount(0)
 })
 
 test('add chapters: a file deleted after it was added is caught at Create, and adding it again keeps the chapters', async ({ page }) => {

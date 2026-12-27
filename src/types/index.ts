@@ -49,6 +49,8 @@ export interface AudioFile {
    * disk since, so adding it again fixes it.
    */
   changedOnDisk?: boolean
+  /** Set with `unreadable` for an MP3 without sound, whatever length its header promises (see mp3Length.ts). */
+  noSound?: boolean
 }
 
 export interface ConversionMetadata {
@@ -109,6 +111,8 @@ export interface ExtractedMetadata {
   coverFile?: File
   /** Duration in milliseconds, parsed from the container's format header */
   durationMs?: number
+  /** An MP3 without sound; it has no `durationMs` then (see mp3Length.ts) */
+  noSound?: boolean
   /** Source bitrate in kbps, parsed from the format header */
   sourceBitrateKbps?: number
   /** Whether the source codec is lossless */

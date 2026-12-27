@@ -36,8 +36,21 @@ const DAMAGED_PATTERN = /couldn't decode most of the input/i
 // minutes in. Safari says NotFoundError ("The object can not be found here.")
 // for any change, even a file only saved again or touched: seen three times in
 // three days for one Safari user in Dec 2026, a minute into the encode.
-const NOT_READABLE_PATTERN =
-  /NotReadableError|could not be read, typically due to permission problems|NotFoundError|requested file or directory could not be found/i
+// Firefox has its own names (checked in 157): NS_ERROR_FAILURE for a file that
+// got shorter, NS_ERROR_FILE_NOT_FOUND for one moved or deleted, and outside a
+// worker "AbortError: The operation was aborted." A file that got longer, or
+// has other contents, it reads without a word.
+const NOT_READABLE_PATTERN = new RegExp(
+  [
+    'NotReadableError',
+    'could not be read, typically due to permission problems',
+    'NotFoundError',
+    'requested file or directory could not be found',
+    'NS_ERROR_(FAILURE|FILE_[A-Z_]+)',
+    'The operation was aborted',
+  ].join('|'),
+  'i',
+)
 // Steps that read the encoded parts kept in the page, not the user's files.
 const PART_STEP_PATTERN = /^(joining chapters|reading encoded output of)\b/i
 // The cover image couldn't be decoded or saved as a JPEG (resize.ts). Chrome:
@@ -274,7 +287,7 @@ const ERROR_CLASSES = new Set([
   'RangeError', 'TypeError', 'RuntimeError', 'InternalError', 'SyntaxError', 'ReferenceError',
   'DOMException', 'NotReadableError', 'NotFoundError', 'NotAllowedError', 'SecurityError', 'AbortError',
   'QuotaExceededError', 'DataCloneError', 'InvalidStateError', 'EncodingError', 'FFmpegExitError',
-  'EngineLoadError',
+  'EngineLoadError', 'NS_ERROR_FAILURE', 'NS_ERROR_FILE_NOT_FOUND', 'NS_ERROR_FILE_ACCESS_DENIED',
 ])
 
 /** "encoding chapter 3/10: " or "joining chapters: ", the converter's step prefix. */
@@ -288,12 +301,13 @@ function capitalize(text: string): string {
 
 /**
  * The error's class ("RangeError", "RuntimeError", …) when it is one from the
- * list, read from the "<Class>: message" text the ffmpeg worker sends, or from
- * the Error itself.
+ * list, read from the "<Class>: message" text the ffmpeg worker sends (or
+ * Firefox's '[Exception... "Failure"  nsresult: "0x80004005 (NS_ERROR_FAILURE)"
+ * …]'), or from the Error itself.
  */
 function errorClass(err: unknown, raw: string): string | undefined {
   const rest = raw.replace(/^[^:]*chapter \d+\/\d+: |^joining chapters: /i, '')
-  const named = /^([A-Za-z]+): /.exec(rest)?.[1]
+  const named = (/^([A-Za-z]+): /.exec(rest) ?? /^\[Exception\.\.\. .*\((NS_ERROR_[A-Z_]+)\)/.exec(rest))?.[1]
   if (named && ERROR_CLASSES.has(named)) return named
   if (err instanceof Error && ERROR_CLASSES.has(err.name)) return err.name
   return undefined

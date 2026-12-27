@@ -128,7 +128,9 @@ export default function FileListItem({ file, index, own, firstNumber, busy }: Pr
               className="truncate px-2 pt-0.5 text-[11px] leading-tight text-rose-600 dark:text-rose-400"
               title={file.changedOnDisk ? CHANGED_ON_DISK : undefined}
             >
-              {file.changedOnDisk ? CHANGED_ON_DISK : 'Could not read this file — remove it to convert'}
+              {file.changedOnDisk
+                ? CHANGED_ON_DISK
+                : `${file.noSound ? 'No sound in' : 'Could not read'} this file — remove it to convert`}
             </p>
           ) : own ? (
             <div className="flex min-w-0 items-center gap-2 pl-1 pr-2 text-xs">

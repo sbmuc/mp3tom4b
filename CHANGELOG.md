@@ -6,7 +6,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 
 ---
 
-## [1.28.2] — 2026-12-24
+## [1.28.3] — 2026-12-27
+
+### Fixed
+- **An MP3 without sound is pointed out when you add it.** An MP3 that ends right after its header, such as the empty last piece a splitter can leave, still says how long it should be. So the converter took it, and stopped on it at the very end, because the shortest files come last: with a big book that could be after 20 minutes of work. Now the file list marks such a file at once, and the rest converts when you remove it. Add chapters refuses it when you add it.
+- **Cancel is a cancel.** If you opened another page during a conversion and came back, Cancel ended in "Conversion failed". And if you cancelled while the converter was still loading, or looking for pauses in a long file, the conversion went on out of sight, and the one you started next could fail because of it. Now a cancelled conversion stops at once and leaves the next one alone. The compressor and Add chapters had the same problem while loading, and there it's gone too.
+- **Firefox says what's wrong with a changed file.** When a file was changed, moved or deleted after you added it, Firefox showed an error full of codes. Now every tool explains there, as in other browsers, what happened and what to do. The converter and Add chapters also notice a file that got shorter before they start.
+
+---
+
+## [1.28.2] — 2026-12-27
 
 ### Fixed
 - **Add chapters no longer stops on some MP3s.** Since 1.28.1 it ended with "ffmpeg exited with code 1" when a chapter started right at the end of the file ("The End", in some lists), or when a chapter was a fraction of a second longer than 20, 40 or 60 minutes. "Split evenly" could run into the same error by making a last chapter of a few milliseconds. A mark at the very end could also stop the compressor ("FS error") and the merger, which said it had run out of memory. All of these work now.

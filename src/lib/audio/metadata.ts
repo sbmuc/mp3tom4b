@@ -79,18 +79,18 @@ export async function extractMetadata(file: File): Promise<ExtractedMetadata> {
     const disc = discFromTags(common.disk)
     const coverFile = pictureToFile(common.picture?.[0])
     // An MP3 without a length header is only estimated, from its first
-    // frames, which can be far off: count it instead.
+    // frames, which can be far off: count it instead. One without sound
+    // counts 0, and then what its header says is worth nothing.
     const counted = format.codec?.endsWith('Layer 3') ? await countedMp3Length(file) : null
-    const durationMs =
-      counted?.durationMs ??
-      (typeof format.duration === 'number' && Number.isFinite(format.duration)
-        ? Math.round(format.duration * 1000)
-        : undefined)
-    const sourceBitrateKbps =
-      counted?.bitrateKbps ??
-      (typeof format.bitrate === 'number' && Number.isFinite(format.bitrate) && format.bitrate > 0
+    const noSound = counted?.durationMs === 0
+    const headerMs =
+      typeof format.duration === 'number' && Number.isFinite(format.duration) ? Math.round(format.duration * 1000) : undefined
+    const headerKbps =
+      typeof format.bitrate === 'number' && Number.isFinite(format.bitrate) && format.bitrate > 0
         ? Math.round(format.bitrate / 1000)
-        : undefined)
+        : undefined
+    const durationMs = noSound ? undefined : (counted?.durationMs ?? headerMs)
+    const sourceBitrateKbps = noSound ? undefined : (counted?.bitrateKbps ?? headerKbps)
     const sourceLossless = typeof format.lossless === 'boolean' ? format.lossless : undefined
     const aac = format.codec === 'MPEG-4/AAC' ? await aacConfigOf(file) : null
     // The higher of the two: either can give half the rate for HE-AAC.
@@ -116,6 +116,7 @@ export async function extractMetadata(file: File): Promise<ExtractedMetadata> {
       ownChapters,
       coverFile,
       durationMs,
+      noSound,
       sourceBitrateKbps,
       sourceLossless,
       sourceSampleRate,
